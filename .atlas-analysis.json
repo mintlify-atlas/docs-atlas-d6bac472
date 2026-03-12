@@ -1,0 +1,160 @@
+{
+  "projectType": "saas",
+  "projectName": "Black Michi Estudio",
+  "projectDescription": "Full-stack e-commerce platform with product management, payment processing, and user authentication",
+  "theme": "almond",
+  "primaryColor": "#1a1a1a",
+  "lightColor": "#f5f5f5",
+  "darkColor": "#0a0a0a",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "installation"
+            ]
+          },
+          {
+            "group": "Features",
+            "pages": [
+              "features/product-catalog",
+              "features/shopping-cart",
+              "features/payment-processing",
+              "features/user-accounts",
+              "features/admin-panel"
+            ]
+          },
+          {
+            "group": "Deployment",
+            "pages": [
+              "deployment/docker",
+              "deployment/render",
+              "deployment/environment-variables"
+            ]
+          },
+          {
+            "group": "Architecture",
+            "pages": [
+              "architecture/overview",
+              "architecture/frontend",
+              "architecture/backend",
+              "architecture/database"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Authentication",
+            "pages": [
+              "api/auth/overview",
+              "api/auth/login",
+              "api/auth/register",
+              "api/auth/google"
+            ]
+          },
+          {
+            "group": "Products",
+            "pages": [
+              "api/products/list",
+              "api/products/get",
+              "api/products/create",
+              "api/products/update",
+              "api/products/delete"
+            ]
+          },
+          {
+            "group": "Categories",
+            "pages": [
+              "api/categories/list",
+              "api/categories/create",
+              "api/categories/update",
+              "api/categories/delete"
+            ]
+          },
+          {
+            "group": "Orders",
+            "pages": [
+              "api/orders/list",
+              "api/orders/get",
+              "api/orders/create",
+              "api/orders/update-status"
+            ]
+          },
+          {
+            "group": "Payments",
+            "pages": [
+              "api/payments/flow-create",
+              "api/payments/flow-confirm",
+              "api/payments/webhooks"
+            ]
+          },
+          {
+            "group": "Admin",
+            "pages": [
+              "api/admin/dashboard",
+              "api/admin/users",
+              "api/admin/hero-images",
+              "api/admin/featured-products"
+            ]
+          },
+          {
+            "group": "Client",
+            "pages": [
+              "api/client/profile",
+              "api/client/orders",
+              "api/client/reviews"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Product catalog with categories and search",
+    "Shopping cart and checkout flow",
+    "Flow payment gateway integration",
+    "User authentication with Google OAuth",
+    "Admin dashboard for product and order management",
+    "Image optimization with WebP conversion",
+    "Order tracking and management",
+    "Customer reviews and ratings",
+    "Responsive design with Tailwind CSS",
+    "PostgreSQL database with connection pooling"
+  ],
+  "publicApiSurface": [
+    "POST /api/auth/login",
+    "POST /api/auth/register",
+    "POST /api/auth/google",
+    "GET /api/productos",
+    "GET /api/productos/:id",
+    "POST /api/productos (admin)",
+    "PUT /api/productos/:id (admin)",
+    "DELETE /api/productos/:id (admin)",
+    "GET /api/categorias",
+    "POST /api/categorias (admin)",
+    "PUT /api/categorias/:id (admin)",
+    "DELETE /api/categorias/:id (admin)",
+    "GET /api/client/pedidos",
+    "GET /api/client/pedidos/:id",
+    "GET /api/client/perfil",
+    "PUT /api/client/perfil",
+    "POST /api/payments/flow/create",
+    "POST /api/payments/flow/confirm",
+    "GET /api/admin/dashboard (admin)",
+    "GET /api/admin/pedidos (admin)",
+    "PUT /api/admin/pedidos/:id/estado (admin)",
+    "GET /api/hero-images",
+    "POST /api/admin/hero-images (admin)",
+    "GET /api/featured",
+    "POST /reviews",
+    "GET /reviews/producto/:id"
+  ]
+}
