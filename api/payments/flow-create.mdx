@@ -1,0 +1,298 @@
+---
+title: "Create Payment"
+api: "POST /api/payments/flow/create"
+description: "Creates a new order and initiates a Flow payment transaction"
+---
+
+## Overview
+
+This endpoint creates a new order in the database and generates a Flow payment link. It validates the cart items, checks product availability and stock, creates the order record with all associated items, and returns a Flow payment URL for the customer to complete the transaction.
+
+## Request Body
+
+<ParamField body="items" type="array" required>
+  Array of cart items to purchase. Each item must contain:
+  
+  <ParamField body="id" type="integer" required>
+    Product ID
+  </ParamField>
+  
+  <ParamField body="nombre" type="string">
+    Product name (or `titulo`)
+  </ParamField>
+  
+  <ParamField body="quantity" type="integer" required>
+    Quantity to purchase
+  </ParamField>
+  
+  <ParamField body="precio" type="number" required>
+    Unit price in CLP
+  </ParamField>
+  
+  <ParamField body="imagen" type="string">
+    Product image URL (or `imagen_principal`)
+  </ParamField>
+</ParamField>
+
+<ParamField body="total" type="number" required>
+  Total amount in CLP (must be greater than 0)
+</ParamField>
+
+<ParamField body="email" type="string" required>
+  Customer email address (must be valid email format)
+</ParamField>
+
+<ParamField body="nombre" type="string" required>
+  Customer full name (minimum 2 characters)
+</ParamField>
+
+<ParamField body="telefono" type="string">
+  Customer phone number (optional)
+</ParamField>
+
+<ParamField body="direccion" type="string">
+  Shipping address (defaults to "Por coordinar" if not provided)
+</ParamField>
+
+<ParamField body="notas" type="string">
+  Order notes or special instructions (optional)
+</ParamField>
+
+## Response
+
+<ResponseField name="success" type="boolean" required>
+  Indicates whether the payment creation was successful
+</ResponseField>
+
+<ResponseField name="paymentUrl" type="string" required>
+  Complete Flow payment URL where the customer should be redirected
+  
+  Format: `https://sandbox.flow.cl/app/web/pay.php?token={token}` (sandbox)
+  
+  or `https://www.flow.cl/app/web/pay.php?token={token}` (production)
+</ResponseField>
+
+<ResponseField name="flowOrder" type="integer" required>
+  Flow's internal order ID
+</ResponseField>
+
+<ResponseField name="pedidoId" type="integer" required>
+  Internal order ID in Black Michi Estudio database
+</ResponseField>
+
+<ResponseField name="commerceOrder" type="string" required>
+  Unique commerce order identifier
+  
+  Format: `BMS-{timestamp}-{random}` (e.g., `BMS-1710234567890-A3F9K`)
+</ResponseField>
+
+## Flow Integration Details
+
+### Payment Parameters Sent to Flow
+
+The endpoint constructs the following parameters for Flow's `/payment/create` API:
+
+- `apiKey`: Flow API key from environment
+- `commerceOrder`: Unique order ID (format: `BMS-{timestamp}-{random}`)
+- `subject`: Order description (format: `Pedido #{pedidoId} - {count} producto(s)`)
+- `currency`: Always `CLP`
+- `amount`: Total amount in CLP (integer)
+- `email`: Customer email address
+- `paymentMethod`: Always `9` (all payment methods)
+- `urlConfirmation`: Backend webhook URL for payment confirmation
+- `urlReturn`: Backend URL where customer returns after payment
+- `s`: HMAC-SHA256 signature of all parameters
+
+### HMAC-SHA256 Signature Generation
+
+The signature is generated using the following process:
+
+1. Filter out null, undefined, and empty string values from parameters
+2. Sort parameter keys alphabetically
+3. Concatenate keys and values: `key1value1key2value2...`
+4. Generate HMAC-SHA256 hash using Flow secret key
+5. Output as hexadecimal string
+
+**Example signature generation:**
+```javascript
+const params = {
+  apiKey: "YOUR_API_KEY",
+  amount: 25000,
+  commerceOrder: "BMS-1710234567890-A3F9K",
+  currency: "CLP",
+  email: "customer@example.com",
+  paymentMethod: 9,
+  subject: "Pedido #123 - 2 productos",
+  urlConfirmation: "https://api.blackmichi.com/api/payments/flow/confirmation",
+  urlReturn: "https://api.blackmichi.com/api/payments/flow/return"
+};
+
+// Sorted concatenation:
+// "amount25000apiKeyYOUR_API_KEYcommerceOrderBMS-1710234567890-A3F9K..."
+
+const signature = crypto
+  .createHmac('sha256', FLOW_SECRET_KEY)
+  .update(sortedString)
+  .digest('hex');
+```
+
+## Order States
+
+Orders are created with initial state `pendiente` (pending). States are updated via the webhook:
+
+- `pendiente` - Order created, payment pending
+- `pagado` - Payment confirmed (Flow status: 2)
+- `rechazado` - Payment rejected (Flow status: 3)
+- `cancelado` - Payment cancelled (Flow status: 4)
+
+## Validation & Error Handling
+
+The endpoint performs comprehensive validation:
+
+### Input Validation
+
+<ResponseField name="error" type="object">
+  <ResponseField name="success" type="boolean">
+    Always `false` for errors
+  </ResponseField>
+  
+  <ResponseField name="message" type="string">
+    Error description
+  </ResponseField>
+  
+  <ResponseField name="productos_no_disponibles" type="array">
+    Array of product IDs that no longer exist (if applicable)
+  </ResponseField>
+  
+  <ResponseField name="productos_sin_stock" type="array">
+    Array of products with insufficient stock (if applicable)
+    
+    Each object contains:
+    - `id`: Product ID
+    - `nombre`: Product name
+    - `disponible`: Available stock
+    - `solicitado`: Requested quantity
+  </ResponseField>
+</ResponseField>
+
+### Error Responses
+
+**400 Bad Request - Invalid Email**
+```json
+{
+  "success": false,
+  "message": "Email inválido."
+}
+```
+
+**400 Bad Request - Invalid Name**
+```json
+{
+  "success": false,
+  "message": "Nombre inválido."
+}
+```
+
+**400 Bad Request - Empty Cart**
+```json
+{
+  "success": false,
+  "message": "El carrito está vacío."
+}
+```
+
+**400 Bad Request - Invalid Total**
+```json
+{
+  "success": false,
+  "message": "Total inválido."
+}
+```
+
+**400 Bad Request - Products Not Available**
+```json
+{
+  "success": false,
+  "message": "Algunos productos ya no están disponibles: 45, 67",
+  "productos_no_disponibles": [45, 67]
+}
+```
+
+**400 Bad Request - Insufficient Stock**
+```json
+{
+  "success": false,
+  "message": "Stock insuficiente para algunos productos",
+  "productos_sin_stock": [
+    {
+      "id": 23,
+      "nombre": "Taza Cerámica",
+      "disponible": 2,
+      "solicitado": 5
+    }
+  ]
+}
+```
+
+**500 Internal Server Error - Flow Connection**
+```json
+{
+  "success": false,
+  "message": "Error al conectar con Flow. Verifica tu conexión."
+}
+```
+
+**500 Internal Server Error - General**
+```json
+{
+  "success": false,
+  "message": "Error al procesar el pago. Por favor intenta nuevamente.",
+  "error": "Detailed error message (only in development mode)"
+}
+```
+
+## Request Example
+
+```bash
+curl -X POST https://api.blackmichi.com/api/payments/flow/create \
+  -H "Content-Type: application/json" \
+  -d '{
+    "items": [
+      {
+        "id": 15,
+        "nombre": "Taza Cerámica Artesanal",
+        "quantity": 2,
+        "precio": 12500,
+        "imagen": "https://cdn.blackmichi.com/taza.jpg"
+      }
+    ],
+    "total": 28500,
+    "email": "cliente@example.com",
+    "nombre": "María González",
+    "telefono": "+56912345678",
+    "direccion": "Av. Providencia 123, Santiago",
+    "notas": "Entregar en horario de oficina"
+  }'
+```
+
+## Response Example
+
+```json
+{
+  "success": true,
+  "paymentUrl": "https://sandbox.flow.cl/app/web/pay.php?token=A1B2C3D4E5F6",
+  "flowOrder": 789456,
+  "pedidoId": 123,
+  "commerceOrder": "BMS-1710234567890-A3F9K"
+}
+```
+
+## Implementation Notes
+
+- **Database Transaction**: The entire operation runs within a database transaction. If any step fails, all changes are rolled back
+- **Stock Reservation**: Stock is NOT deducted at order creation. It's only deducted when payment is confirmed via webhook
+- **User Association**: If the email matches an existing user, the order is associated with that user account
+- **Shipping Cost**: Automatically set to 3500 CLP for all orders
+- **Order Number Format**: `BMS-{unix_timestamp}-{5_char_random}`
+- **Payment Method**: Always set to Flow (`metodo_pago = 'flow'`)
+- **Flow Token**: Stored in database for later verification and status tracking

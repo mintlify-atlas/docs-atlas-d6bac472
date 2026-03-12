@@ -1,0 +1,87 @@
+---
+title: "Get Category Products"
+api: "GET /api/categorias/:id"
+description: "Get all active products from a specific category"
+---
+
+Returns all active products belonging to a category, ordered by creation date (newest first).
+
+## Path Parameters
+
+<ParamField path="id" type="integer" required>
+  Category ID
+</ParamField>
+
+## Response
+
+<ResponseField name="array" type="object[]">
+  Array of product objects
+
+  <Expandable title="Product object">
+    <ResponseField name="id" type="integer">
+      Product ID
+    </ResponseField>
+
+    <ResponseField name="titulo" type="string">
+      Product title
+    </ResponseField>
+
+    <ResponseField name="precio" type="number">
+      Product price in CLP
+    </ResponseField>
+
+    <ResponseField name="imagen_principal" type="string">
+      Main product image URL
+    </ResponseField>
+
+    <ResponseField name="categoria_id" type="integer">
+      Category ID
+    </ResponseField>
+
+    <ResponseField name="promedio_calificacion" type="number">
+      Average rating (0-5)
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseExample>
+```json
+[
+  {
+    "id": 15,
+    "titulo": "Aros de Plata",
+    "precio": 12500,
+    "imagen_principal": "/uploads/productos/aros-plata.webp",
+    "categoria_id": 2,
+    "promedio_calificacion": 4.5
+  },
+  {
+    "id": 12,
+    "titulo": "Collar de Perlas",
+    "precio": 18900,
+    "imagen_principal": "/uploads/productos/collar-perlas.webp",
+    "categoria_id": 2,
+    "promedio_calificacion": 5.0
+  }
+]
+```
+</ResponseExample>
+
+## Error Responses
+
+<ResponseExample>
+```json 400
+{
+  "error": "ID de categoría inválido"
+}
+```
+</ResponseExample>
+
+<ResponseExample>
+```json 500
+{
+  "error": "Error al obtener productos de la categoría",
+  "message": "Database connection failed"
+}
+```
+</ResponseExample>

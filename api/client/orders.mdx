@@ -1,0 +1,201 @@
+---
+title: 'Client Orders'
+description: 'View and manage orders for authenticated clients'
+---
+
+## Get All Orders
+
+<ParamField path="/api/client/pedidos" type="GET">
+  Retrieves all orders for the authenticated user with complete item details.
+</ParamField>
+
+### Authorization
+
+<Warning>
+  Requires authentication. Include JWT token in Authorization header.
+</Warning>
+
+### Response Fields
+
+Returns an array of order objects. Each order includes:
+
+<ResponseField name="id" type="integer">
+  Order ID
+</ResponseField>
+
+<ResponseField name="usuario_id" type="integer">
+  User ID who placed the order
+</ResponseField>
+
+<ResponseField name="total" type="number">
+  Total order amount
+</ResponseField>
+
+<ResponseField name="estado" type="string">
+  Order status: "pendiente", "procesando", "enviado", "entregado", or "cancelado"
+</ResponseField>
+
+<ResponseField name="direccion_envio" type="string">
+  Shipping address
+</ResponseField>
+
+<ResponseField name="telefono_contacto" type="string">
+  Contact phone number
+</ResponseField>
+
+<ResponseField name="notas" type="string">
+  Order notes or special instructions
+</ResponseField>
+
+<ResponseField name="created_at" type="timestamp">
+  Order creation timestamp
+</ResponseField>
+
+<ResponseField name="items" type="array">
+  Array of order items with product details
+</ResponseField>
+
+### Example Request
+
+```bash cURL
+curl -X GET https://api.blackmichi.com/api/client/pedidos \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN"
+```
+
+### Example Response
+
+```json
+[
+  {
+    "id": 152,
+    "usuario_id": 42,
+    "total": 3597.00,
+    "estado": "procesando",
+    "direccion_envio": "Av. Reforma 123, Col. Centro, CDMX",
+    "telefono_contacto": "+52 555 123 4567",
+    "notas": "Por favor llamar antes de entregar",
+    "created_at": "2024-03-10T14:25:00Z",
+    "items": [
+      {
+        "id": 301,
+        "producto_id": 18,
+        "cantidad": 2,
+        "precio_unitario": 1299.00,
+        "subtotal": 2598.00,
+        "producto": {
+          "titulo": "Vestido Floral Primavera",
+          "imagen_principal": "https://supabase.co/.../vestido.jpg"
+        }
+      },
+      {
+        "id": 302,
+        "producto_id": 24,
+        "cantidad": 1,
+        "precio_unitario": 999.00,
+        "subtotal": 999.00,
+        "producto": {
+          "titulo": "Blusa Elegante",
+          "imagen_principal": "https://supabase.co/.../blusa.jpg"
+        }
+      }
+    ]
+  }
+]
+```
+
+---
+
+## Get Order by ID
+
+<ParamField path="/api/client/pedidos/:id" type="GET">
+  Retrieves detailed information for a specific order. Only returns orders belonging to the authenticated user.
+</ParamField>
+
+### Authorization
+
+<Warning>
+  Requires authentication. Users can only access their own orders.
+</Warning>
+
+### Path Parameters
+
+<ParamField path="id" type="integer" required>
+  The order ID to retrieve
+</ParamField>
+
+### Response Fields
+
+Same structure as "Get All Orders" but returns a single order object with additional product description in items.
+
+### Example Request
+
+```bash cURL
+curl -X GET https://api.blackmichi.com/api/client/pedidos/152 \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN"
+```
+
+### Example Response
+
+```json
+{
+  "id": 152,
+  "usuario_id": 42,
+  "total": 3597.00,
+  "estado": "procesando",
+  "direccion_envio": "Av. Reforma 123, Col. Centro, CDMX",
+  "telefono_contacto": "+52 555 123 4567",
+  "notas": "Por favor llamar antes de entregar",
+  "created_at": "2024-03-10T14:25:00Z",
+  "items": [
+    {
+      "id": 301,
+      "producto_id": 18,
+      "cantidad": 2,
+      "precio_unitario": 1299.00,
+      "subtotal": 2598.00,
+      "producto": {
+        "titulo": "Vestido Floral Primavera",
+        "imagen_principal": "https://supabase.co/.../vestido.jpg",
+        "descripcion": "Hermoso vestido floral perfecto para primavera"
+      }
+    }
+  ]
+}
+```
+
+### Error Responses
+
+```json 404 - Order Not Found
+{
+  "error": "Pedido no encontrado"
+}
+```
+
+## Implementation Details
+
+Order queries use PostgreSQL with JSON aggregation:
+
+```sql
+SELECT p.*,
+       json_agg(
+         json_build_object(
+           'id', pi.id,
+           'producto_id', pi.producto_id,
+           'cantidad', pi.cantidad,
+           'precio_unitario', pi.precio_unitario,
+           'subtotal', pi.subtotal,
+           'producto', json_build_object(
+             'titulo', pr.titulo,
+             'imagen_principal', pr.imagen_principal
+           )
+         )
+       ) AS items
+FROM pedidos p
+LEFT JOIN pedido_items pi ON p.id = pi.pedido_id
+LEFT JOIN productos pr ON pi.producto_id = pr.id
+WHERE p.usuario_id = $1
+GROUP BY p.id
+ORDER BY p.created_at DESC
+```
+
+See `client.js:46` for GET all orders and `client.js:79` for GET single order implementation.

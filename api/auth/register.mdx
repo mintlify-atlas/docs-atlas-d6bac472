@@ -1,0 +1,137 @@
+---
+title: 'Register'
+api: 'POST /api/auth/register'
+description: 'Create a new user account'
+---
+
+## Endpoint
+
+```
+POST /api/auth/register
+```
+
+Creates a new user account with email and password. Automatically assigns the "cliente" role and returns a JWT token.
+
+## Request Body
+
+<ParamField body="nombre" type="string" required>
+  User's full name
+</ParamField>
+
+<ParamField body="email" type="string" required>
+  User's email address (must be unique in the system)
+</ParamField>
+
+<ParamField body="password" type="string" required>
+  User's password (will be hashed using bcrypt with 10 salt rounds)
+</ParamField>
+
+## Response
+
+<ResponseField name="user" type="object">
+  Created user information object
+  
+  <ResponseField name="user.id" type="integer">
+    Unique user identifier assigned by the database
+  </ResponseField>
+  
+  <ResponseField name="user.nombre" type="string">
+    User's full name
+  </ResponseField>
+  
+  <ResponseField name="user.email" type="string">
+    User's email address
+  </ResponseField>
+  
+  <ResponseField name="user.rol" type="string">
+    User role - always "cliente" for new registrations
+  </ResponseField>
+</ResponseField>
+
+<ResponseField name="token" type="string">
+  JWT authentication token valid for 7 days. Include this in the Authorization header as "Bearer {token}" for authenticated requests.
+</ResponseField>
+
+## Example Request
+
+```bash cURL
+curl -X POST https://api.blackmichi.com/api/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{
+    "nombre": "Juan Pérez",
+    "email": "juan.perez@example.com",
+    "password": "mySecurePassword123"
+  }'
+```
+
+```javascript JavaScript
+const response = await fetch('https://api.blackmichi.com/api/auth/register', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json'
+  },
+  body: JSON.stringify({
+    nombre: 'Juan Pérez',
+    email: 'juan.perez@example.com',
+    password: 'mySecurePassword123'
+  })
+});
+
+const data = await response.json();
+console.log(data.token);
+```
+
+## Example Response
+
+```json 200 Success
+{
+  "user": {
+    "id": 42,
+    "nombre": "Juan Pérez",
+    "email": "juan.perez@example.com",
+    "rol": "cliente"
+  },
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6NDIsImVtYWlsIjoianVhbi5wZXJlekBleGFtcGxlLmNvbSIsInJvbCI6ImNsaWVudGUiLCJpYXQiOjE2ODk1MjQ4MDAsImV4cCI6MTY5MDEyOTYwMH0.signature"
+}
+```
+
+```json 400 Registration Error
+{
+  "error": "Error al registrar usuario"
+}
+```
+
+## Error Responses
+
+<ResponseField name="error" type="string">
+  Error message describing what went wrong
+</ResponseField>
+
+**Status Codes:**
+- `200` - Registration successful, user created and token returned
+- `400` - Registration failed (duplicate email, invalid data, validation errors)
+
+**Common Reasons for 400 Errors:**
+- Email already exists in the database
+- Missing required fields (nombre, email, password)
+- Invalid email format
+- Database constraint violations
+
+## Security Notes
+
+- Passwords are automatically hashed using bcrypt with 10 salt rounds before storage
+- The plain text password is never stored in the database
+- All new users are assigned the "cliente" role by default
+- Admin role must be assigned manually through database updates
+
+## Next Steps
+
+After successful registration:
+
+1. The user is automatically authenticated and receives a JWT token
+2. Store the token securely (e.g., localStorage, secure cookie)
+3. Include the token in subsequent API requests:
+   ```
+   Authorization: Bearer YOUR_JWT_TOKEN
+   ```
+4. The token is valid for 7 days

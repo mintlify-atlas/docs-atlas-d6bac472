@@ -1,0 +1,529 @@
+---
+title: 'Shopping Cart'
+description: 'Client-side cart management with persistent storage and real-time updates'
+icon: 'cart-shopping'
+---
+
+## Overview
+
+The shopping cart is implemented as a **client-side state management system** using React Context API with localStorage persistence. It provides real-time updates, stock validation, and seamless integration with the checkout flow.
+
+## Architecture
+
+The cart system consists of three main components:
+
+<CardGroup cols={3}>
+  <Card title="CartContext" icon="react">
+    Global state provider with cart operations
+  </Card>
+  <Card title="localStorage" icon="database">
+    Persistent storage across sessions
+  </Card>
+  <Card title="Cart Page" icon="desktop">
+    User interface for cart management
+  </Card>
+</CardGroup>
+
+## CartContext Provider
+
+### Implementation
+
+The `CartContext` provides centralized cart management:
+
+```javascript
+// frontend/src/contexts/CartContext.jsx:4
+export const CartContext = createContext(null);
+
+const CART_KEY = "cart";
+
+export function CartProvider({ children }) {
+  const [cart, setCart] = useState(() => {
+    const stored = localStorage.getItem(CART_KEY);
+    const parsed = safeJsonParse(stored, []);
+    return Array.isArray(parsed) ? parsed : [];
+  });
+
+  // Auto-save to localStorage on cart changes
+  useEffect(() => {
+    if (cart.length > 0) {
+      localStorage.setItem(CART_KEY, JSON.stringify(cart));
+    } else {
+      localStorage.removeItem(CART_KEY);
+    }
+  }, [cart]);
+
+  // ... cart operations
+}
+```
+
+### Data Normalization
+
+Products are normalized to ensure consistency:
+
+```javascript
+// frontend/src/contexts/CartContext.jsx:17
+function normalizeProduct(p) {
+  if (!p || typeof p !== 'object') {
+    console.warn('⚠️ normalizeProduct recibió valor inválido:', p);
+    return null;
+  }
+
+  return {
+    id: p.id || p._id || Math.random(),
+    titulo: p.titulo || p.nombre || p.name || "Producto",
+    precio: Number(p.precio ?? p.price ?? 0),
+    imagen: p.imagen_principal || p.imagen || p.image || null,
+    stock: p.stock !== undefined ? p.stock : Infinity,
+  };
+}
+```
+
+## Cart Operations
+
+### Add to Cart
+
+<Accordion title="addToCart(product)">
+  Adds a product or increments quantity if already in cart.
+  
+  ```javascript
+  // frontend/src/contexts/CartContext.jsx:52
+  const addToCart = useCallback((product) => {
+    const p = normalizeProduct(product);
+
+    setCart((prev) => {
+      const found = prev.find((item) => item.id === p.id);
+      const stock = p.stock ?? Infinity;
+
+      if (found) {
+        // Increment quantity up to stock limit
+        const newQuantity = Math.min((found.quantity || 1) + 1, stock);
+        return prev.map((item) =>
+          item.id === p.id ? { ...item, ...p, quantity: newQuantity } : item
+        );
+      }
+
+      // Add new item if stock available
+      if (stock <= 0) return prev;
+      return [...prev, { ...p, quantity: 1 }];
+    });
+  }, []);
+  ```
+  
+  **Features:**
+  - Validates stock before adding
+  - Merges duplicate items
+  - Updates product data on re-add
+  - Prevents adding out-of-stock items
+</Accordion>
+
+### Update Quantity
+
+<Accordion title="updateQuantity(productId, quantity)">
+  Updates the quantity of a specific cart item.
+  
+  ```javascript
+  // frontend/src/contexts/CartContext.jsx:75
+  const updateQuantity = useCallback((productId, quantity) => {
+    setCart((prev) =>
+      prev.map((item) => {
+        if (item.id !== productId) return item;
+
+        const stock = item.stock ?? Infinity;
+        const next = Math.min(Math.max(1, Number(quantity)), stock);
+        return { ...item, quantity: next };
+      })
+    );
+  }, []);
+  ```
+  
+  **Constraints:**
+  - Minimum quantity: 1
+  - Maximum quantity: item.stock
+  - Invalid values default to 1
+</Accordion>
+
+### Remove from Cart
+
+<Accordion title="removeFromCart(productId)">
+  Removes a product completely from the cart.
+  
+  ```javascript
+  // frontend/src/contexts/CartContext.jsx:71
+  const removeFromCart = useCallback((productId) => {
+    setCart((prev) => prev.filter((item) => item.id !== productId));
+  }, []);
+  ```
+</Accordion>
+
+### Clear Cart
+
+<Accordion title="clearCart()">
+  Empties the cart and cleans up localStorage.
+  
+  ```javascript
+  // frontend/src/contexts/CartContext.jsx:88
+  const clearCart = useCallback(() => {
+    console.log('🗑️ clearCart ejecutado');
+    setCart([]);
+
+    try {
+      localStorage.removeItem(CART_KEY);
+      localStorage.removeItem('pendingOrder');
+
+      // Dispatch events for listeners
+      window.dispatchEvent(new Event('storage'));
+      window.dispatchEvent(new Event('cart-cleared'));
+
+      console.log('✅ localStorage limpiado');
+    } catch (error) {
+      console.error('❌ Error limpiando localStorage:', error);
+    }
+  }, []);
+  ```
+  
+  **Use Cases:**
+  - After successful checkout
+  - Manual cart reset
+  - User logout cleanup
+</Accordion>
+
+## Computed Values
+
+The cart provides memoized computed values:
+
+```javascript
+// frontend/src/contexts/CartContext.jsx:107
+const cartCount = useMemo(
+  () => cart.reduce((acc, item) => acc + (Number(item.quantity) || 0), 0),
+  [cart]
+);
+
+const cartTotal = useMemo(
+  () => cart.reduce((acc, item) => 
+    acc + (Number(item.quantity) || 0) * Number(item.precio || 0), 0),
+  [cart]
+);
+
+const isStockExceeded = useCallback(
+  (product) => {
+    const p = normalizeProduct(product);
+    const found = cart.find((item) => item.id === p.id);
+    return !!found && p.stock !== undefined && (found.quantity || 0) >= p.stock;
+  },
+  [cart]
+);
+```
+
+<CardGroup cols={3}>
+  <Card title="cartCount" icon="hashtag">
+    Total number of items (sum of quantities)
+  </Card>
+  <Card title="cartTotal" icon="dollar-sign">
+    Total price of all items
+  </Card>
+  <Card title="isStockExceeded" icon="circle-exclamation">
+    Checks if product is at stock limit
+  </Card>
+</CardGroup>
+
+## Cart Page UI
+
+The cart page displays all items with management controls:
+
+<Steps>
+  <Step title="Empty State">
+    ```jsx
+    // frontend/src/pages/Cart.jsx:15
+    if (!cart || cart.length === 0) {
+      return (
+        <div className="text-center py-20 text-muted">
+          Tu carrito está vacío.
+        </div>
+      );
+    }
+    ```
+  </Step>
+  
+  <Step title="Item List">
+    Each item shows product details with quantity controls.
+    
+    ```jsx
+    // frontend/src/pages/Cart.jsx:28
+    {cart.map((item) => {
+      const title = item.titulo || item.nombre || item.name || "Producto";
+      const qty = Number(item.quantity) || 1;
+      const price = Number(item.precio) || 0;
+
+      return (
+        <li key={item.id} className="flex justify-between py-3 items-center gap-3">
+          <div className="flex-1 min-w-0">
+            <span className="block truncate font-medium">{title}</span>
+            <span className="text-xs text-muted">{CLP.format(price)} c/u</span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button onClick={() => updateQuantity(item.id, qty - 1)} disabled={qty <= 1}>-</button>
+            <span className="w-8 text-center">{qty}</span>
+            <button onClick={() => updateQuantity(item.id, qty + 1)}>+</button>
+            <button onClick={() => removeFromCart(item.id)}>Quitar</button>
+          </div>
+
+          <div className="w-28 text-right font-semibold">
+            {CLP.format(price * qty)}
+          </div>
+        </li>
+      );
+    })}
+    ```
+  </Step>
+  
+  <Step title="Cart Summary">
+    Displays total items and amount.
+    
+    ```jsx
+    // frontend/src/pages/Cart.jsx:79
+    <div className="flex justify-between mt-6 font-bold text-lg">
+      <span>Total {cartCount} productos</span>
+      <span>{CLP.format(cartTotal)}</span>
+    </div>
+    ```
+  </Step>
+  
+  <Step title="Actions">
+    Checkout and clear cart buttons.
+    
+    ```jsx
+    // frontend/src/pages/Cart.jsx:84
+    <button
+      onClick={() => navigate("/checkout")}
+      disabled={cartCount === 0}
+    >
+      Ir a pagar
+    </button>
+
+    <button onClick={clearCart}>Vaciar carrito</button>
+    ```
+  </Step>
+</Steps>
+
+## Integration Points
+
+### Product Detail Page
+
+Adding products from the detail page:
+
+```jsx
+// frontend/src/pages/ProductDetail.jsx:435
+<button
+  onClick={() => {
+    if (!isStockExceeded(product)) {
+      for (let i = 0; i < quantity; i++) {
+        addToCart({
+          id: product.id,
+          titulo: product.titulo,
+          precio: product.precio,
+          imagen: getImageUrl(product.imagen_principal),
+          stock: product.stock,
+        });
+      }
+    }
+  }}
+  disabled={isStockExceeded(product)}
+>
+  {isStockExceeded(product) ? "Sin stock disponible" : "Agregar al carrito"}
+</button>
+```
+
+### Checkout Flow
+
+The cart is passed to checkout for order creation:
+
+```jsx
+// frontend/src/pages/Checkout.jsx:174
+const response = await axios.post(
+  `${import.meta.env.VITE_API_URL}/api/payments/flow/create`,
+  {
+    items: cart,  // ← Cart items sent to backend
+    total: totalConEnvio,
+    email: email.trim(),
+    nombre: nombre.trim(),
+    telefono: telefono.trim(),
+    direccion: direccion.trim(),
+    notas: notas.trim(),
+  }
+);
+```
+
+<Warning>
+  The cart is cleared automatically after successful payment confirmation via the Flow webhook.
+</Warning>
+
+## Stock Validation
+
+### Client-Side Validation
+
+Prevents adding more than available stock:
+
+```javascript
+// Check if at stock limit
+const canAdd = !isStockExceeded(product);
+
+// Prevent quantity exceeding stock
+const maxQty = Math.max(1, product.stock);
+const newQuantity = Math.min(currentQty + 1, maxQty);
+```
+
+### Server-Side Validation
+
+The backend validates stock during checkout:
+
+```javascript
+// backend/routes/payments.js:90
+// Validate all products exist and have stock
+const existingProducts = await db.query(
+  'SELECT id, titulo, stock FROM productos WHERE id = ANY($1)',
+  [productIds]
+);
+
+// Check stock sufficiency
+for (const item of items) {
+  const producto = existingProducts.rows.find(p => p.id === item.id);
+  if (producto && producto.stock < item.quantity) {
+    stockInsuficiente.push({
+      id: item.id,
+      nombre: item.nombre || item.titulo || producto.titulo,
+      disponible: producto.stock,
+      solicitado: item.quantity
+    });
+  }
+}
+
+if (stockInsuficiente.length > 0) {
+  return res.status(400).json({
+    success: false,
+    message: 'Stock insuficiente para algunos productos',
+    productos_sin_stock: stockInsuficiente
+  });
+}
+```
+
+## Currency Formatting
+
+Chilean Peso (CLP) formatting is used throughout:
+
+```javascript
+// frontend/src/pages/Cart.jsx:10
+const CLP = useMemo(
+  () => new Intl.NumberFormat("es-CL", {
+    style: "currency",
+    currency: "CLP",
+    maximumFractionDigits: 0
+  }),
+  []
+);
+
+// Usage
+{CLP.format(12500)}  // "$12.500"
+```
+
+## Best Practices
+
+<AccordionGroup>
+  <Accordion title="Always normalize products before adding">
+    Ensures consistent data structure regardless of product source.
+    
+    ```javascript
+    const p = normalizeProduct(product);
+    if (!p) return; // Handle invalid products
+    addToCart(p);
+    ```
+  </Accordion>
+  
+  <Accordion title="Use memoized values for performance">
+    Prevents unnecessary recalculations.
+    
+    ```javascript
+    const { cartCount, cartTotal } = useCart();
+    // These values are already memoized
+    ```
+  </Accordion>
+  
+  <Accordion title="Handle localStorage gracefully">
+    Catch errors to prevent app crashes.
+    
+    ```javascript
+    try {
+      localStorage.setItem(CART_KEY, JSON.stringify(cart));
+    } catch (error) {
+      // Silent fail - cart still works in memory
+    }
+    ```
+  </Accordion>
+  
+  <Accordion title="Clear cart after successful checkout">
+    Prevent duplicate orders.
+    
+    ```javascript
+    if (paymentSuccess) {
+      clearCart();
+      navigate('/order-confirmation');
+    }
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Cart not persisting across sessions">
+    **Symptoms:** Cart empties on page refresh
+    
+    **Solution:** Check localStorage permissions and quota
+    ```javascript
+    // Test localStorage
+    try {
+      localStorage.setItem('test', 'test');
+      localStorage.removeItem('test');
+      console.log('✅ localStorage working');
+    } catch (e) {
+      console.error('❌ localStorage blocked:', e);
+    }
+    ```
+  </Accordion>
+  
+  <Accordion title="Quantities not updating correctly">
+    **Symptoms:** Quantity jumps to unexpected values
+    
+    **Solution:** Ensure Number() conversion
+    ```javascript
+    // Always convert to number
+    const next = Math.min(Math.max(1, Number(quantity)), stock);
+    ```
+  </Accordion>
+  
+  <Accordion title="Cart shows wrong total">
+    **Symptoms:** Total doesn't match sum of items
+    
+    **Solution:** Check for NaN values
+    ```javascript
+    const price = Number(item.precio) || 0;
+    const qty = Number(item.quantity) || 0;
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Related Documentation
+
+<CardGroup cols={3}>
+  <Card title="Product Catalog" icon="boxes-stacked" href="/features/product-catalog">
+    Product data structure and display
+  </Card>
+  
+  <Card title="Payment Processing" icon="credit-card" href="/features/payment-processing">
+    Checkout and Flow integration
+  </Card>
+  
+  <Card title="User Accounts" icon="user" href="/features/user-accounts">
+    User-specific cart features
+  </Card>
+</CardGroup>

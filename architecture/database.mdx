@@ -1,0 +1,590 @@
+---
+title: 'Database Schema'
+description: 'PostgreSQL database design, tables, and relationships for Black Michi Estudio'
+---
+
+## Overview
+
+The database uses **PostgreSQL** (hosted on Supabase) with a normalized schema designed for e-commerce operations. The schema supports user management, product catalog, orders, payments, and reviews.
+
+## Database Connection
+
+The application connects using the `pg` library with connection pooling:
+
+```javascript:backend/lib/db.js
+const { Pool } = require('pg');
+
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: { rejectUnauthorized: false }
+});
+
+module.exports = pool;
+```
+
+<Note>
+  The database prioritizes `DATABASE_URL` environment variable, falling back to individual `DB_HOST`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` variables for local development.
+</Note>
+
+## Schema Diagram
+
+```mermaid
+erDiagram
+    usuarios ||--o{ pedidos : "places"
+    usuarios ||--o{ valoraciones : "writes"
+    categorias ||--o{ productos : "contains"
+    productos ||--o{ pedido_items : "included in"
+    productos ||--o{ valoraciones : "receives"
+    productos ||--o{ featured_productos : "featured as"
+    pedidos ||--o{ pedido_items : "contains"
+    
+    usuarios {
+        int id PK
+        varchar nombre
+        varchar email UK
+        varchar password
+        varchar rol
+        varchar telefono
+        text direccion
+        boolean email_verified
+        boolean activo
+        timestamp created_at
+    }
+    
+    categorias {
+        int id PK
+        varchar nombre UK
+        text descripcion
+        varchar icono
+        varchar color_fondo
+        varchar color_icono
+    }
+    
+    productos {
+        int id PK
+        varchar titulo
+        varchar slug UK
+        decimal precio
+        decimal precio_anterior
+        text descripcion
+        varchar imagen_principal
+        text[] imagenes_adicionales
+        int categoria_id FK
+        int stock
+        boolean activo
+        boolean destacado
+    }
+    
+    pedidos {
+        int id PK
+        int usuario_id FK
+        varchar comprador_nombre
+        varchar comprador_email
+        text direccion_envio
+        decimal total
+        decimal costo_envio
+        varchar estado
+        varchar flow_token
+        timestamp created_at
+    }
+    
+    pedido_items {
+        int id PK
+        int pedido_id FK
+        int producto_id FK
+        int cantidad
+        decimal precio_unitario
+    }
+    
+    valoraciones {
+        int id PK
+        int producto_id FK
+        int usuario_id FK
+        int calificacion
+        text comentario
+        timestamp created_at
+    }
+```
+
+## Core Tables
+
+### usuarios
+
+Stores user accounts with role-based access control:
+
+```sql:backend/schema.sql
+CREATE TABLE usuarios (
+  id SERIAL PRIMARY KEY,
+  nombre VARCHAR(100) NOT NULL,
+  email VARCHAR(100) NOT NULL UNIQUE,
+  password VARCHAR(255) NOT NULL,
+  rol VARCHAR(20) DEFAULT 'cliente' CHECK (rol IN ('admin', 'cliente')),
+  telefono VARCHAR(20),
+  direccion TEXT,
+  email_verified BOOLEAN DEFAULT false,
+  created_ip VARCHAR(45),
+  activo BOOLEAN DEFAULT true,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX idx_usuarios_email ON usuarios(email);
+CREATE INDEX idx_usuarios_rol ON usuarios(rol);
+```
+
+**Fields:**
+- `id` - Auto-incrementing primary key
+- `email` - Unique constraint for login
+- `password` - bcrypt hashed (10 rounds)
+- `rol` - Either `'admin'` or `'cliente'`
+- `activo` - Soft delete flag
+
+**Example Row:**
+```sql
+INSERT INTO usuarios (nombre, email, password, rol)
+VALUES (
+  'Admin Principal',
+  'admin@blackmichiestudio.com',
+  '$2b$10$rQZ8K9mN2pL5vX7wY3hJ6t',  -- bcrypt hash
+  'admin'
+);
+```
+
+### categorias
+
+Product categories with visual customization:
+
+```sql:backend/schema.sql
+CREATE TABLE categorias (
+  id SERIAL PRIMARY KEY,
+  nombre VARCHAR(100) NOT NULL UNIQUE,
+  descripcion TEXT,
+  icono VARCHAR(10),
+  color_fondo VARCHAR(20),
+  color_icono VARCHAR(20),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+```
+
+**Fields:**
+- `icono` - Emoji icon (e.g., '🥤', '🏠', '🎭')
+- `color_fondo` - Tailwind class (e.g., 'bg-[#e0f2fe]')
+- `color_icono` - Tailwind class (e.g., 'text-blue-500')
+
+**Sample Data:**
+```sql
+INSERT INTO categorias (nombre, descripcion, icono, color_fondo, color_icono) VALUES
+  ('vasos3d', 'Vasos personalizados en 3D', '🥤', 'bg-[#e0f2fe]', 'text-blue-500'),
+  ('navi', 'Placas decorativas Navi', '🏠', 'bg-[#f1f5f9]', 'text-sky-600'),
+  ('figuras', 'Figuras coleccionables 3D', '🎭', 'bg-[#cbd5e1]', 'text-gray-700');
+```
+
+### productos
+
+Product catalog with pricing, inventory, and images:
+
+```sql:backend/schema.sql
+CREATE TABLE productos (
+  id SERIAL PRIMARY KEY,
+  titulo VARCHAR(200) NOT NULL,
+  slug VARCHAR(200) UNIQUE,
+  precio DECIMAL(10,2) NOT NULL,
+  precio_anterior DECIMAL(10,2),
+  descripcion TEXT,
+  descuento_porcentaje DECIMAL(5,2),
+  imagen_principal VARCHAR(500) NOT NULL,
+  imagenes_adicionales TEXT[],  -- PostgreSQL array
+  categoria_id INTEGER REFERENCES categorias(id),
+  moneda VARCHAR(10) DEFAULT 'CLP',
+  destacado BOOLEAN DEFAULT false,
+  stock INTEGER DEFAULT 5,
+  activo BOOLEAN DEFAULT true,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX idx_productos_categoria ON productos(categoria_id);
+CREATE INDEX idx_productos_slug ON productos(slug);
+CREATE INDEX idx_productos_destacado ON productos(destacado);
+```
+
+**Key Features:**
+- `slug` - URL-friendly identifier (unique)
+- `descuento_porcentaje` - Calculated discount percentage
+- `imagenes_adicionales` - Array of additional image URLs
+- `destacado` - Featured product flag
+- `activo` - Controls product visibility (soft delete)
+
+**Example:**
+```sql
+INSERT INTO productos (
+  titulo, slug, precio, precio_anterior, descripcion,
+  descuento_porcentaje, imagen_principal, categoria_id, stock
+) VALUES (
+  'Vaso 3D Verde',
+  'vaso-3d-verde',
+  3990,
+  4990,
+  'Vaso 3D personalizado en color verde',
+  20.0,
+  '/uploads/products/vaso-verde.webp',
+  1,
+  50
+);
+```
+
+### pedidos
+
+Order management with Flow payment integration:
+
+```sql:backend/schema.sql
+CREATE TABLE pedidos (
+  id SERIAL PRIMARY KEY,
+  usuario_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+  
+  -- Buyer information (required even without account)
+  comprador_nombre VARCHAR(255) NOT NULL,
+  comprador_email VARCHAR(255) NOT NULL,
+  comprador_telefono VARCHAR(20),
+  
+  -- Shipping
+  direccion_envio TEXT NOT NULL,
+  
+  -- Pricing
+  total DECIMAL(10,2) NOT NULL,
+  costo_envio DECIMAL(10,2) DEFAULT 3500,
+  notas TEXT,
+  
+  -- Order status
+  estado VARCHAR(30) DEFAULT 'pendiente' CHECK (
+    estado IN (
+      'pendiente',    -- Created, awaiting payment
+      'pagado',       -- Payment confirmed
+      'confirmado',   -- Order confirmed by admin
+      'en_proceso',   -- In preparation
+      'enviado',      -- Shipped
+      'entregado',    -- Delivered
+      'cancelado',    -- Cancelled
+      'rechazado'     -- Payment rejected
+    )
+  ),
+  
+  -- Payment integration (Flow)
+  metodo_pago VARCHAR(50),
+  flow_token VARCHAR(255),
+  flow_order VARCHAR(255) UNIQUE,
+  flow_status VARCHAR(50),
+  fecha_pago TIMESTAMP,
+  
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX idx_pedidos_usuario ON pedidos(usuario_id);
+CREATE INDEX idx_pedidos_estado ON pedidos(estado);
+CREATE INDEX idx_pedidos_flow_order ON pedidos(flow_order);
+```
+
+**Order States:**
+<Tabs>
+  <Tab title="Pending">
+    `pendiente` - Order created, awaiting payment
+    - Initial state when customer submits order
+    - Payment not yet processed
+  </Tab>
+  <Tab title="Paid">
+    `pagado` - Payment confirmed by Flow webhook
+    - Money received
+    - Ready for admin confirmation
+  </Tab>
+  <Tab title="Processing">
+    `confirmado` → `en_proceso` → `enviado`
+    - Admin confirms and prepares order
+    - Tracking info added
+    - Customer notified
+  </Tab>
+  <Tab title="Terminal">
+    `entregado` - Successfully delivered
+    `cancelado` - Cancelled by user/admin
+    `rechazado` - Payment failed/rejected
+  </Tab>
+</Tabs>
+
+### pedido_items
+
+Line items for each order:
+
+```sql:backend/schema.sql
+CREATE TABLE pedido_items (
+  id SERIAL PRIMARY KEY,
+  pedido_id INTEGER REFERENCES pedidos(id) ON DELETE CASCADE,
+  producto_id INTEGER REFERENCES productos(id) ON DELETE RESTRICT,
+  cantidad INTEGER NOT NULL CHECK (cantidad > 0),
+  precio_unitario DECIMAL(10,2) NOT NULL,
+  subtotal DECIMAL(10,2) GENERATED ALWAYS AS (cantidad * precio_unitario) STORED,
+  
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX idx_pedido_items_pedido ON pedido_items(pedido_id);
+CREATE INDEX idx_pedido_items_producto ON pedido_items(producto_id);
+```
+
+**Features:**
+- `subtotal` - Computed column (quantity × price)
+- `ON DELETE CASCADE` - Auto-delete items when order deleted
+- `ON DELETE RESTRICT` - Prevent product deletion if in orders
+
+### valoraciones
+
+Product reviews and ratings:
+
+```sql:backend/schema.sql
+CREATE TABLE valoraciones (
+  id SERIAL PRIMARY KEY,
+  producto_id INTEGER REFERENCES productos(id) ON DELETE CASCADE,
+  usuario_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+  calificacion INTEGER NOT NULL CHECK (calificacion BETWEEN 1 AND 5),
+  comentario TEXT,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX idx_valoraciones_producto ON valoraciones(producto_id);
+```
+
+**Example:**
+```sql
+INSERT INTO valoraciones (producto_id, usuario_id, calificacion, comentario)
+VALUES (1, 5, 5, 'Excelente producto, muy buena calidad!');
+```
+
+## Utility Tables
+
+### featured_productos
+
+Manages homepage featured products (max 3):
+
+```sql:backend/schema.sql
+CREATE TABLE featured_productos (
+  id SERIAL PRIMARY KEY,
+  producto_id INTEGER NOT NULL REFERENCES productos(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 3),
+  UNIQUE(position),      -- Only one product per position
+  UNIQUE(producto_id)    -- Product can't be featured twice
+);
+```
+
+### hero_images
+
+Stores hero section images:
+
+```sql:backend/schema.sql
+CREATE TABLE hero_images (
+  id SERIAL PRIMARY KEY,
+  section VARCHAR(20) UNIQUE NOT NULL,  -- 'primary', 'secondary'
+  image_url TEXT NOT NULL,
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
+);
+```
+
+## Triggers and Functions
+
+### Auto-Update Timestamp
+
+```sql:backend/schema.sql
+CREATE OR REPLACE FUNCTION update_updated_at_column()
+RETURNS TRIGGER AS $$
+BEGIN
+  NEW.updated_at = CURRENT_TIMESTAMP;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER update_usuarios_updated_at
+  BEFORE UPDATE ON usuarios
+  FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+CREATE TRIGGER update_productos_updated_at
+  BEFORE UPDATE ON productos
+  FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+CREATE TRIGGER update_pedidos_updated_at
+  BEFORE UPDATE ON pedidos
+  FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+```
+
+Automatically sets `updated_at` on row updates.
+
+## Common Queries
+
+### Get Products with Category
+
+```sql
+SELECT 
+  p.*,
+  c.nombre AS categoria_nombre,
+  c.icono AS categoria_icono
+FROM productos p
+LEFT JOIN categorias c ON p.categoria_id = c.id
+WHERE p.activo = true
+ORDER BY p.created_at DESC
+LIMIT 20;
+```
+
+### Get Order with Items
+
+```sql
+SELECT 
+  ped.*,
+  json_agg(
+    json_build_object(
+      'producto_id', pi.producto_id,
+      'titulo', prod.titulo,
+      'cantidad', pi.cantidad,
+      'precio_unitario', pi.precio_unitario,
+      'subtotal', pi.subtotal
+    )
+  ) AS items
+FROM pedidos ped
+JOIN pedido_items pi ON pi.pedido_id = ped.id
+JOIN productos prod ON prod.id = pi.producto_id
+WHERE ped.id = 123
+GROUP BY ped.id;
+```
+
+### Average Product Rating
+
+```sql
+SELECT 
+  p.id,
+  p.titulo,
+  COALESCE(AVG(v.calificacion), 0) AS rating_promedio,
+  COUNT(v.id) AS total_reviews
+FROM productos p
+LEFT JOIN valoraciones v ON v.producto_id = p.id
+GROUP BY p.id, p.titulo;
+```
+
+### Featured Products
+
+```sql
+SELECT 
+  p.*,
+  fp.position
+FROM featured_productos fp
+JOIN productos p ON p.id = fp.producto_id
+WHERE p.activo = true
+ORDER BY fp.position ASC;
+```
+
+## Indexes
+
+Optimized for common query patterns:
+
+```sql
+-- Users
+CREATE INDEX idx_usuarios_email ON usuarios(email);
+CREATE INDEX idx_usuarios_rol ON usuarios(rol);
+
+-- Products
+CREATE INDEX idx_productos_categoria ON productos(categoria_id);
+CREATE INDEX idx_productos_slug ON productos(slug);
+CREATE INDEX idx_productos_destacado ON productos(destacado);
+CREATE INDEX idx_productos_activo ON productos(activo);
+
+-- Orders
+CREATE INDEX idx_pedidos_usuario ON pedidos(usuario_id);
+CREATE INDEX idx_pedidos_estado ON pedidos(estado);
+CREATE INDEX idx_pedidos_flow_order ON pedidos(flow_order);
+
+-- Order Items
+CREATE INDEX idx_pedido_items_pedido ON pedido_items(pedido_id);
+CREATE INDEX idx_pedido_items_producto ON pedido_items(producto_id);
+
+-- Reviews
+CREATE INDEX idx_valoraciones_producto ON valoraciones(producto_id);
+```
+
+## Database Migrations
+
+Migrations are run manually via:
+
+```bash
+psql $DATABASE_URL < backend/schema.sql
+```
+
+Or using the migration script:
+
+```bash
+node backend/lib/migrate.js
+```
+
+## Backup Strategy
+
+### Automated Backups (Supabase)
+
+- Daily automated backups (7-day retention)
+- Point-in-time recovery (PITR)
+- Accessible via Supabase dashboard
+
+### Manual Backup
+
+```bash
+pg_dump $DATABASE_URL > backup-$(date +%Y%m%d).sql
+```
+
+### Restore
+
+```bash
+psql $DATABASE_URL < backup-20260312.sql
+```
+
+## Performance Considerations
+
+<Card title="Optimization Tips" icon="gauge">
+  **Current Performance:**
+  - Average query time: less than 50ms
+  - Connection pool: 10 connections
+  - Index coverage: 95%
+  
+  **Best Practices:**
+  - Use prepared statements via parameterized queries
+  - Avoid `SELECT *` in production code
+  - Leverage PostgreSQL array types for `imagenes_adicionales`
+  - Use `EXPLAIN ANALYZE` for slow queries
+</Card>
+
+## Security
+
+### Row-Level Security (RLS)
+
+Currently **not enabled**. Future implementation:
+
+```sql
+ALTER TABLE pedidos ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY pedidos_select_policy ON pedidos
+  FOR SELECT
+  USING (
+    usuario_id = current_setting('app.user_id')::int
+    OR current_setting('app.role') = 'admin'
+  );
+```
+
+### Connection Security
+
+- SSL enforced in production (`rejectUnauthorized: false` for Supabase certs)
+- Parameterized queries prevent SQL injection
+- Passwords hashed with bcrypt (never stored plain)
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Backend API" icon="server" href="/architecture/backend">
+    Learn how controllers interact with this schema
+  </Card>
+  <Card title="System Overview" icon="sitemap" href="/architecture/overview">
+    See how database fits into overall architecture
+  </Card>
+</CardGroup>

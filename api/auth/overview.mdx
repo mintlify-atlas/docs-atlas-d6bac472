@@ -1,0 +1,78 @@
+---
+title: 'Authentication Overview'
+description: 'Learn how to authenticate users in the Black Michi Estudio API'
+---
+
+## Overview
+
+Black Michi Estudio API uses JWT (JSON Web Tokens) for authentication. The API supports three authentication methods:
+
+1. **Traditional Registration & Login** - Email and password-based authentication
+2. **Google OAuth** - Sign in with Google using ID tokens
+
+## Authentication Flow
+
+### Traditional Authentication
+
+1. User registers via `/api/auth/register` with email and password
+2. User logs in via `/api/auth/login` to receive a JWT token
+3. Include the JWT token in subsequent API requests
+
+### Google OAuth Authentication
+
+1. User authenticates with Google and obtains an ID token
+2. Send the ID token to `/api/auth/google-login`
+3. API validates the token and returns a JWT for future requests
+
+## JWT Token Structure
+
+Tokens are issued with the following claims:
+
+```json
+{
+  "id": 123,
+  "email": "user@example.com",
+  "rol": "cliente"
+}
+```
+
+**Token Properties:**
+- **Expiration**: 7 days from issuance
+- **Algorithm**: HS256 (HMAC with SHA-256)
+- **Claims**: User ID, email, and role
+
+## Using Authentication Tokens
+
+Include the JWT token in the `Authorization` header of your requests:
+
+```bash
+Authorization: Bearer YOUR_JWT_TOKEN
+```
+
+## User Roles
+
+The system supports two user roles:
+
+- **cliente** - Standard user role (default for new registrations)
+- **admin** - Administrator role with elevated permissions
+
+## Security Notes
+
+- Passwords are hashed using bcrypt with 10 salt rounds
+- Tokens expire after 7 days and must be refreshed
+- Google OAuth users are created without passwords
+- All endpoints return appropriate HTTP status codes for error handling
+
+## Error Responses
+
+Authentication endpoints may return the following error responses:
+
+<ResponseField name="error" type="string">
+  Human-readable error message describing what went wrong
+</ResponseField>
+
+**Common Status Codes:**
+- `400` - Bad request (invalid credentials, missing fields)
+- `401` - Unauthorized (invalid token, user not found)
+- `403` - Forbidden (insufficient permissions)
+- `500` - Internal server error

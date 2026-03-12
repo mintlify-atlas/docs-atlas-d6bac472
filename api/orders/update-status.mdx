@@ -1,0 +1,101 @@
+---
+title: "Update Order Status"
+api: "PUT /api/admin/pedidos/:id/estado"
+description: "Update the status of an order (admin only)"
+authMethod: "bearer"
+---
+
+Updates the status of an order. This endpoint is restricted to admin users only.
+
+<Warning>
+  This endpoint requires admin authentication. The user must have `rol: 'admin'` in the database.
+</Warning>
+
+## Path Parameters
+
+<ParamField path="id" type="integer" required>
+  Order ID to update
+</ParamField>
+
+## Headers
+
+<ParamField header="Authorization" type="string" required>
+  Bearer token obtained from admin login
+  ```
+  Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+  ```
+</ParamField>
+
+## Request Body
+
+<ParamField body="estado" type="string" required>
+  New order status. Must be one of:
+  - `pendiente`: Awaiting payment
+  - `pagado`: Payment confirmed
+  - `enviado`: Order shipped
+  - `entregado`: Order delivered
+  - `cancelado`: Order cancelled
+</ParamField>
+
+<RequestExample>
+```json
+{
+  "estado": "enviado"
+}
+```
+</RequestExample>
+
+## Response
+
+<ResponseField name="ok" type="boolean">
+  Indicates if the update was successful
+</ResponseField>
+
+<ResponseExample>
+```json
+{
+  "ok": true
+}
+```
+</ResponseExample>
+
+## Error Responses
+
+<ResponseExample>
+```json 401 - Not Authenticated
+{
+  "error": "Token no proporcionado"
+}
+```
+</ResponseExample>
+
+<ResponseExample>
+```json 403 - Not Admin
+{
+  "error": "Acceso denegado: Se requiere rol de administrador"
+}
+```
+</ResponseExample>
+
+<ResponseExample>
+```json 500 - Server Error
+{
+  "error": "Error actualizando pedido"
+}
+```
+</ResponseExample>
+
+## Order State Transitions
+
+Typical order flow:
+
+1. **pendiente** → Order created, awaiting payment
+2. **pagado** → Payment confirmed automatically by Flow webhook
+3. **enviado** → Admin marks order as shipped
+4. **entregado** → Admin marks order as delivered
+
+Orders can be marked as **cancelado** at any stage.
+
+<Note>
+  The `pagado` status is typically set automatically by the Flow payment webhook at `/api/payments/flow/confirmation`. Manual updates should be used for shipping and delivery status changes.
+</Note>

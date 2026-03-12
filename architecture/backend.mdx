@@ -1,0 +1,692 @@
+---
+title: 'Backend Architecture'
+description: 'Express server structure, API routes, middleware, and controllers'
+---
+
+## Overview
+
+The backend is an Express.js REST API that handles authentication, product management, order processing, and payment integration. It connects to PostgreSQL for data persistence and Supabase for file storage.
+
+## Server Entry Point
+
+### index.js Configuration
+
+The main server file (`backend/index.js:302`) configures middleware, routes, and error handling:
+
+```javascript:backend/index.js
+const express = require("express");
+const cors = require("cors");
+const compression = require('compression');
+require("dotenv").config();
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+// Middleware stack
+app.use(cors({ origin: '*', credentials: false }));
+app.use(compression({ level: 6, threshold: 1024 }));
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+
+// Static file serving
+app.use("/uploads", express.static("uploads"));
+
+// Mount API routes
+app.use('/api/auth', authRoutes);
+app.use('/api/productos', productosRoutes);
+app.use('/api/categorias', categoriasRoutes);
+app.use('/api/featured', featuredRoutes);
+app.use('/reviews', reviewsRoutes);
+app.use('/api/client', requireAuth, clientRoutes);
+app.use('/api/admin', requireAuth, requireAdmin, adminRoutes);
+app.use('/api/payments', paymentRoutes);
+
+// Start server
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`Server running on port ${PORT}`);
+});
+```
+
+<Note>
+  The server binds to `0.0.0.0` to accept connections from any network interface, required for deployment on Render.com.
+</Note>
+
+## Middleware Architecture
+
+### Core Middleware Stack
+
+<Tabs>
+  <Tab title="CORS">
+    **Configuration** (`backend/index.js:61-83`)
+    
+    ```javascript
+    app.use((req, res, next) => {
+      const origin = req.headers.origin || '*';
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Authorization');
+      
+      if (req.method === 'OPTIONS') {
+        return res.sendStatus(200);
+      }
+      next();
+    });
+    ```
+    
+    Handles preflight requests and allows all origins (development mode).
+  </Tab>
+  <Tab title="Compression">
+    **Gzip Compression** (`backend/index.js:86-90`)
+    
+    ```javascript
+    app.use(compression({
+      level: 6,        // Balance speed vs compression
+      threshold: 1024  // Only compress if >1KB
+    }));
+    ```
+    
+    Reduces response size by ~70% for API responses and static files.
+  </Tab>
+  <Tab title="Caching">
+    **Smart Cache Headers** (`backend/index.js:93-107`)
+    
+    ```javascript
+    app.use((req, res, next) => {
+      // Images: 30 days
+      if (req.path.match(/\.(webp|jpg|jpeg|png)$/i)) {
+        res.setHeader('Cache-Control', 'public, max-age=2592000');
+      }
+      // JS/CSS bundles: 1 year
+      else if (req.path.match(/\.[a-f0-9]{8}\.(js|css)$/)) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000');
+      }
+      // API: 5 minutes
+      else if (req.path.startsWith('/api/')) {
+        res.setHeader('Cache-Control', 'public, max-age=300');
+      }
+      next();
+    });
+    ```
+  </Tab>
+  <Tab title="Logging">
+    **Request Logger** (`backend/index.js:112-117`)
+    
+    ```javascript
+    app.use((req, res, next) => {
+      console.log(`[${new Date().toISOString()}] ${req.method} ${req.url}`);
+      console.log(`Origin: ${req.headers.origin || 'no origin'}`);
+      next();
+    });
+    ```
+  </Tab>
+</Tabs>
+
+### Authentication Middleware
+
+#### requireAuth
+
+Validates JWT tokens and attaches user to request:
+
+```javascript:backend/middleware/auth.js
+const jwt = require('jsonwebtoken');
+const pool = require('../lib/db');
+
+async function requireAuth(req, res, next) {
+  const auth = req.headers.authorization;
+  if (!auth) return res.status(401).json({ error: 'No autorizado' });
+  
+  const token = auth.split(' ')[1];
+  try {
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    
+    // Fetch full user data from database
+    const result = await pool.query(
+      'SELECT id, nombre, email, rol FROM usuarios WHERE id = $1',
+      [decoded.id]
+    );
+    
+    if (!result.rows.length) {
+      return res.status(401).json({ error: 'Usuario no encontrado' });
+    }
+    
+    req.user = result.rows[0]; // { id, nombre, email, rol }
+    next();
+  } catch (err) {
+    res.status(401).json({ error: 'Token inválido' });
+  }
+}
+```
+
+**Usage:**
+```javascript
+app.use('/api/client', requireAuth, clientRoutes);
+```
+
+#### requireAdmin
+
+Checks if authenticated user has admin role:
+
+```javascript:backend/middleware/auth.js
+function requireAdmin(req, res, next) {
+  if (!req.user) {
+    return res.status(401).json({ error: 'No autenticado' });
+  }
+  if (req.user.rol !== 'admin') {
+    return res.status(403).json({ error: 'Solo admin' });
+  }
+  next();
+}
+```
+
+**Usage:**
+```javascript
+app.use('/api/admin', requireAuth, requireAdmin, adminRoutes);
+```
+
+### File Upload Middleware
+
+Handles image uploads with validation:
+
+```javascript:backend/middleware/upload.js
+const multer = require("multer");
+const path = require("path");
+
+// Memory storage (not disk)
+const memoryStorage = multer.memoryStorage();
+
+const upload = multer({
+  storage: memoryStorage,
+  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB max
+  fileFilter: (req, file, cb) => {
+    const allowedTypes = /jpeg|jpg|png|webp|gif/;
+    const extname = allowedTypes.test(
+      path.extname(file.originalname).toLowerCase()
+    );
+    const mimetype = allowedTypes.test(file.mimetype);
+    
+    if (mimetype && extname) {
+      return cb(null, true);
+    }
+    cb(new Error("Solo se permiten imágenes"));
+  }
+});
+
+module.exports = upload;
+```
+
+**Features:**
+- Stores files in memory (buffer) for processing
+- 5MB size limit
+- Image format validation (jpeg, png, webp, gif)
+- Used with Sharp for optimization before saving
+
+## API Routes
+
+### Route Structure
+
+The API follows RESTful conventions:
+
+```
+/api
+├── /auth
+│   ├── POST /register
+│   ├── POST /login
+│   └── POST /google-login
+├── /productos
+│   ├── GET /
+│   ├── GET /:id
+│   ├── POST /              (admin only)
+│   ├── PUT /:id            (admin only)
+│   └── DELETE /:id         (admin only)
+├── /categorias
+│   ├── GET /
+│   ├── POST /              (admin only)
+│   └── PUT /:id            (admin only)
+├── /featured
+│   ├── GET /
+│   └── POST /              (admin only)
+├── /reviews
+│   ├── GET /producto/:id
+│   └── POST /              (authenticated)
+├── /admin
+│   ├── GET /stats
+│   ├── GET /users
+│   ├── GET /orders
+│   └── ...
+├── /client
+│   ├── GET /orders
+│   └── GET /profile
+└── /payments
+    ├── POST /create
+    ├── POST /webhook
+    └── GET /status/:id
+```
+
+### Authentication Routes
+
+```javascript:backend/routes/auth.js
+const express = require('express');
+const router = express.Router();
+const authController = require('../controllers/authController');
+
+router.post('/register', authController.register);
+router.post('/login', authController.login);
+router.post('/google-login', authController.googleLogin);
+
+module.exports = router;
+```
+
+<CodeGroup>
+```bash Register
+POST /api/auth/register
+Content-Type: application/json
+
+{
+  "nombre": "Juan Pérez",
+  "email": "juan@example.com",
+  "password": "securepass123",
+  "telefono": "+56912345678"
+}
+
+# Response
+{
+  "message": "Usuario registrado exitosamente",
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "user": {
+    "id": 15,
+    "nombre": "Juan Pérez",
+    "email": "juan@example.com",
+    "rol": "cliente"
+  }
+}
+```
+
+```bash Login
+POST /api/auth/login
+Content-Type: application/json
+
+{
+  "email": "juan@example.com",
+  "password": "securepass123"
+}
+
+# Response
+{
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "user": {
+    "id": 15,
+    "nombre": "Juan Pérez",
+    "email": "juan@example.com",
+    "rol": "cliente"
+  }
+}
+```
+
+```bash Google OAuth
+POST /api/auth/google-login
+Content-Type: application/json
+
+{
+  "credential": "<Google JWT token>"
+}
+
+# Response
+{
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "user": { ... }
+}
+```
+</CodeGroup>
+
+### Product Routes
+
+```javascript:backend/routes/productos.js
+const router = express.Router();
+const productosController = require('../controllers/productosController');
+const { requireAuth, requireAdmin } = require('../middleware/auth');
+const upload = require('../middleware/upload');
+
+// Public routes
+router.get('/', productosController.getAllProducts);
+router.get('/:id', productosController.getProductById);
+
+// Admin routes
+router.post('/', requireAuth, requireAdmin, upload.array('images', 10), productosController.createProduct);
+router.put('/:id', requireAuth, requireAdmin, upload.array('images', 10), productosController.updateProduct);
+router.delete('/:id', requireAuth, requireAdmin, productosController.deleteProduct);
+```
+
+<CodeGroup>
+```bash Get All Products
+GET /api/productos?limit=20&offset=0&categoria_id=1
+
+# Response (paginated)
+{
+  "items": [
+    {
+      "id": 1,
+      "titulo": "Vaso 3D Verde",
+      "slug": "vaso-3d-verde",
+      "precio": 3990,
+      "precio_anterior": 4990,
+      "descuento_porcentaje": 20,
+      "imagen_principal": "/uploads/products/vaso-verde.webp",
+      "imagenes_adicionales": ["/uploads/products/vaso-verde-2.webp"],
+      "categoria_id": 1,
+      "stock": 50,
+      "activo": true
+    }
+  ],
+  "total": 150,
+  "limit": 20,
+  "offset": 0,
+  "page": 1,
+  "pages": 8
+}
+```
+
+```bash Create Product (Admin)
+POST /api/productos
+Authorization: Bearer <admin-token>
+Content-Type: multipart/form-data
+
+FormData:
+  titulo: "Nuevo Producto"
+  precio: 12990
+  descripcion: "Descripción del producto"
+  categoria_id: 2
+  images: [File, File] (hasta 10 imágenes)
+
+# Response
+{
+  "id": 45,
+  "titulo": "Nuevo Producto",
+  "imagen_principal": "/uploads/products/nuevo-producto.webp",
+  ...
+}
+```
+</CodeGroup>
+
+### Payment Routes
+
+Integrates with Flow payment gateway:
+
+```javascript:backend/routes/payments.js
+router.post('/create', paymentsController.createPayment);
+router.post('/webhook', paymentsController.handleWebhook);
+router.get('/status/:commerceOrder', paymentsController.getPaymentStatus);
+```
+
+## Database Connection
+
+### PostgreSQL Pool
+
+```javascript:backend/lib/db.js
+const { Pool } = require('pg');
+
+const connectionString = process.env.DATABASE_URL || process.env.PG_URI;
+
+const config = connectionString
+  ? {
+      connectionString,
+      ssl: { rejectUnauthorized: false }
+    }
+  : {
+      host: process.env.DB_HOST || 'localhost',
+      port: process.env.DB_PORT || 5432,
+      database: process.env.DB_NAME || 'blackmichiestudio',
+      user: process.env.DB_USER || 'postgres',
+      password: process.env.DB_PASSWORD,
+      ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false
+    };
+
+const pool = new Pool(config);
+
+pool.on('connect', () => {
+  console.log('Connected to PostgreSQL');
+});
+
+pool.on('error', (err) => {
+  console.error('Unexpected PostgreSQL error:', err);
+});
+
+module.exports = pool;
+```
+
+**Features:**
+- Connection pooling for performance
+- SSL support for production (Supabase)
+- Fallback to local database for development
+- Error event handling
+
+## Controllers
+
+Controllers contain business logic and database operations:
+
+### Example: Products Controller
+
+```javascript:backend/controllers/productosController.js
+const pool = require('../lib/db');
+const sharp = require('sharp');
+const { uploadToSupabase } = require('../lib/supabase');
+
+exports.getAllProducts = async (req, res) => {
+  try {
+    const { limit = 20, offset = 0, categoria_id, all } = req.query;
+    
+    // Build query
+    let query = 'SELECT * FROM productos WHERE activo = true';
+    const params = [];
+    
+    if (categoria_id) {
+      params.push(categoria_id);
+      query += ` AND categoria_id = $${params.length}`;
+    }
+    
+    // Pagination (unless ?all=true)
+    if (!all) {
+      const countResult = await pool.query(
+        query.replace('SELECT *', 'SELECT COUNT(*)')
+      );
+      const total = parseInt(countResult.rows[0].count);
+      
+      query += ` ORDER BY created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+      params.push(limit, offset);
+      
+      const result = await pool.query(query, params);
+      
+      return res.json({
+        items: result.rows,
+        total,
+        limit: parseInt(limit),
+        offset: parseInt(offset),
+        page: Math.floor(offset / limit) + 1,
+        pages: Math.ceil(total / limit)
+      });
+    }
+    
+    // Return all products
+    const result = await pool.query(query + ' ORDER BY created_at DESC', params);
+    res.json(result.rows);
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Error al obtener productos' });
+  }
+};
+
+exports.createProduct = async (req, res) => {
+  try {
+    const { titulo, precio, descripcion, categoria_id } = req.body;
+    const imageFiles = req.files; // From multer
+    
+    // Process and upload images
+    const uploadedImages = await Promise.all(
+      imageFiles.map(async (file) => {
+        // Optimize with Sharp
+        const optimized = await sharp(file.buffer)
+          .resize(800, 800, { fit: 'inside' })
+          .webp({ quality: 80 })
+          .toBuffer();
+        
+        // Upload to Supabase
+        const url = await uploadToSupabase(optimized, `products/${Date.now()}.webp`);
+        return url;
+      })
+    );
+    
+    // Insert to database
+    const result = await pool.query(
+      `INSERT INTO productos (titulo, precio, descripcion, categoria_id, imagen_principal, imagenes_adicionales)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+      [titulo, precio, descripcion, categoria_id, uploadedImages[0], uploadedImages.slice(1)]
+    );
+    
+    res.status(201).json(result.rows[0]);
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Error al crear producto' });
+  }
+};
+```
+
+## Health Check Endpoints
+
+```javascript:backend/index.js
+app.get('/health', (req, res) => {
+  res.status(200).json({
+    status: 'healthy',
+    timestamp: new Date().toISOString(),
+    uptime: process.uptime(),
+    memory: process.memoryUsage()
+  });
+});
+
+app.get('/test-db', async (req, res) => {
+  try {
+    const result = await pool.query('SELECT NOW()');
+    res.json({
+      message: 'Database connection successful',
+      timestamp: result.rows[0].now
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+```
+
+## Error Handling
+
+### Global Error Handler
+
+```javascript:backend/index.js
+app.use((err, req, res, next) => {
+  console.error('Global error:', err);
+  res.status(err.status || 500).json({
+    error: err.message || 'Internal server error',
+    ...(process.env.NODE_ENV === 'development' && { stack: err.stack })
+  });
+});
+```
+
+### 404 Handler
+
+```javascript:backend/index.js
+app.use('*', (req, res) => {
+  res.status(404).json({
+    error: 'Route not found',
+    path: req.originalUrl,
+    method: req.method
+  });
+});
+```
+
+## Production Optimizations
+
+### Keep-Alive Service
+
+Prevents Render.com free tier from sleeping:
+
+```javascript:backend/lib/keepAlive.js
+const axios = require('axios');
+
+let intervalId = null;
+
+function start() {
+  const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:3000';
+  
+  intervalId = setInterval(async () => {
+    try {
+      await axios.get(`${BACKEND_URL}/health`);
+      console.log('Keep-alive ping sent');
+    } catch (error) {
+      console.error('Keep-alive failed:', error.message);
+    }
+  }, 14 * 60 * 1000); // Every 14 minutes
+  
+  console.log('Keep-alive service started');
+}
+
+function stop() {
+  if (intervalId) {
+    clearInterval(intervalId);
+    console.log('Keep-alive service stopped');
+  }
+}
+
+module.exports = { start, stop };
+```
+
+### Graceful Shutdown
+
+```javascript:backend/index.js
+process.on('SIGTERM', () => {
+  console.log('Received SIGTERM, closing server...');
+  keepAlive.stop();
+  server.close(() => {
+    console.log('Server closed');
+    process.exit(0);
+  });
+});
+```
+
+## Environment Variables
+
+```bash:.env
+# Database
+DATABASE_URL=postgresql://user:pass@host:5432/dbname
+DB_HOST=localhost
+DB_PORT=5432
+DB_NAME=blackmichiestudio
+DB_USER=postgres
+DB_PASSWORD=***
+
+# Authentication
+JWT_SECRET=your-secret-key-here
+
+# Supabase
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_ANON_KEY=***
+SUPABASE_SERVICE_KEY=***
+
+# Payment Gateway (Flow)
+FLOW_API_KEY=***
+FLOW_SECRET_KEY=***
+FLOW_ENDPOINT=https://sandbox.flow.cl/api
+
+# Server
+PORT=3000
+NODE_ENV=production
+BACKEND_URL=https://your-app.onrender.com
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Database Schema" icon="database" href="/architecture/database">
+    Explore PostgreSQL tables and relationships
+  </Card>
+  <Card title="Frontend Integration" icon="react" href="/architecture/frontend">
+    Learn how the frontend consumes these APIs
+  </Card>
+</CardGroup>

@@ -1,0 +1,211 @@
+---
+title: "Create Order with Payment"
+api: "POST /api/payments/flow/create"
+description: "Create a new order and initiate Flow payment"
+---
+
+Creates a new order with the provided items and generates a Flow payment link. This endpoint validates product availability and stock before creating the order.
+
+<Info>
+  This endpoint does not require authentication. It accepts guest checkout with email and name.
+</Info>
+
+## Request Body
+
+<ParamField body="items" type="object[]" required>
+  Array of cart items
+
+  <Expandable title="Item object">
+    <ParamField body="id" type="integer" required>
+      Product ID
+    </ParamField>
+
+    <ParamField body="nombre" type="string" required>
+      Product name (or use `titulo`)
+    </ParamField>
+
+    <ParamField body="precio" type="number" required>
+      Unit price in CLP
+    </ParamField>
+
+    <ParamField body="quantity" type="integer" required>
+      Quantity to order
+    </ParamField>
+
+    <ParamField body="imagen" type="string">
+      Product image URL (or use `imagen_principal`)
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField body="total" type="number" required>
+  Total order amount in CLP (including shipping)
+</ParamField>
+
+<ParamField body="email" type="string" required>
+  Customer email address (must be valid)
+</ParamField>
+
+<ParamField body="nombre" type="string" required>
+  Customer name (minimum 2 characters)
+</ParamField>
+
+<ParamField body="telefono" type="string">
+  Contact phone number
+</ParamField>
+
+<ParamField body="direccion" type="string">
+  Shipping address (defaults to "Por coordinar")
+</ParamField>
+
+<ParamField body="notas" type="string">
+  Additional order notes
+</ParamField>
+
+<RequestExample>
+```json
+{
+  "items": [
+    {
+      "id": 25,
+      "nombre": "Aros de Plata",
+      "precio": 12500,
+      "quantity": 2,
+      "imagen": "/uploads/productos/aros-plata.webp"
+    },
+    {
+      "id": 18,
+      "nombre": "Pulsera Artesanal",
+      "precio": 10400,
+      "quantity": 1,
+      "imagen": "/uploads/productos/pulsera.webp"
+    }
+  ],
+  "total": 38900,
+  "email": "cliente@example.com",
+  "nombre": "María González",
+  "telefono": "+56912345678",
+  "direccion": "Av. Providencia 1234, Santiago",
+  "notas": "Dejar en conserjería"
+}
+```
+</RequestExample>
+
+## Response
+
+<ResponseField name="success" type="boolean">
+  Indicates if the order was created successfully
+</ResponseField>
+
+<ResponseField name="paymentUrl" type="string">
+  Flow payment URL with token (redirect user here)
+</ResponseField>
+
+<ResponseField name="flowOrder" type="integer">
+  Flow order number
+</ResponseField>
+
+<ResponseField name="pedidoId" type="integer">
+  Internal order ID
+</ResponseField>
+
+<ResponseField name="commerceOrder" type="string">
+  Unique commerce order identifier (format: BMS-timestamp-randomcode)
+</ResponseField>
+
+<ResponseExample>
+```json
+{
+  "success": true,
+  "paymentUrl": "https://www.flow.cl/app/web/pay.php?token=ABC123XYZ789",
+  "flowOrder": 789456,
+  "pedidoId": 42,
+  "commerceOrder": "BMS-1710512345678-A3F9K"
+}
+```
+</ResponseExample>
+
+## Error Responses
+
+<ResponseExample>
+```json 400 - Invalid Email
+{
+  "success": false,
+  "message": "Email inválido."
+}
+```
+</ResponseExample>
+
+<ResponseExample>
+```json 400 - Invalid Name
+{
+  "success": false,
+  "message": "Nombre inválido."
+}
+```
+</ResponseExample>
+
+<ResponseExample>
+```json 400 - Empty Cart
+{
+  "success": false,
+  "message": "El carrito está vacío."
+}
+```
+</ResponseExample>
+
+<ResponseExample>
+```json 400 - Invalid Total
+{
+  "success": false,
+  "message": "Total inválido."
+}
+```
+</ResponseExample>
+
+<ResponseExample>
+```json 400 - Products Not Found
+{
+  "success": false,
+  "message": "Algunos productos ya no están disponibles: 25, 32",
+  "productos_no_disponibles": [25, 32]
+}
+```
+</ResponseExample>
+
+<ResponseExample>
+```json 400 - Insufficient Stock
+{
+  "success": false,
+  "message": "Stock insuficiente para algunos productos",
+  "productos_sin_stock": [
+    {
+      "id": 25,
+      "nombre": "Aros de Plata",
+      "disponible": 1,
+      "solicitado": 2
+    }
+  ]
+}
+```
+</ResponseExample>
+
+<ResponseExample>
+```json 500 - Server Error
+{
+  "success": false,
+  "message": "Error al procesar el pago. Por favor intenta nuevamente.",
+  "error": "Database connection timeout"
+}
+```
+</ResponseExample>
+
+## Order States
+
+After creation, the order starts in `pendiente` state and transitions based on payment confirmation:
+
+- **pendiente**: Order created, awaiting payment
+- **pagado**: Payment confirmed by Flow
+- **enviado**: Order shipped (updated by admin)
+- **entregado**: Order delivered (updated by admin)
+- **cancelado**: Order cancelled

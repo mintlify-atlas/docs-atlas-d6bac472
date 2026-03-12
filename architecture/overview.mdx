@@ -1,0 +1,283 @@
+---
+title: 'System Architecture Overview'
+description: 'High-level overview of Black Michi Estudio e-commerce platform architecture'
+---
+
+## Platform Overview
+
+Black Michi Estudio is a modern e-commerce platform built with a **monorepo architecture** that separates frontend and backend concerns while maintaining efficient development workflows.
+
+<Note>
+  The platform is optimized for selling 3D-printed products, custom glasses, and decorative items with real-time inventory management and integrated payment processing.
+</Note>
+
+## Technology Stack
+
+<Tabs>
+  <Tab title="Frontend">
+    - **Framework**: React 18.2.0
+    - **Build Tool**: Vite 7.1.7
+    - **Routing**: React Router DOM 6.30.1
+    - **Styling**: TailwindCSS 3.4.17
+    - **UI Icons**: Lucide React 0.544.0
+    - **HTTP Client**: Axios 1.12.2
+    - **Additional**: Swiper 12.0.2, jsPDF, html2canvas
+  </Tab>
+  <Tab title="Backend">
+    - **Runtime**: Node.js with Express 4.22.1
+    - **Database**: PostgreSQL via pg 8.16.3
+    - **Authentication**: JWT (jsonwebtoken 9.0.2) + Google OAuth
+    - **File Upload**: Multer 2.0.2 with Sharp 0.34.5 for image processing
+    - **Security**: bcrypt 6.0.0 for password hashing
+    - **Performance**: Compression middleware (gzip)
+    - **Additional**: Supabase integration for cloud storage
+  </Tab>
+  <Tab title="DevOps">
+    - **Monorepo**: npm workspaces
+    - **Dev Server**: Concurrently for parallel execution
+    - **API Tunneling**: ngrok for local testing
+    - **Hosting**: Render.com (production)
+    - **Database**: Supabase PostgreSQL
+  </Tab>
+</Tabs>
+
+## Architecture Diagram
+
+```mermaid
+graph TB
+    Client[Client Browser] --> Vite[Vite Dev Server]
+    Client --> CDN[Static Assets]
+    
+    Vite --> React[React Application]
+    React --> Router[React Router]
+    React --> Auth[Auth Context]
+    React --> Cart[Cart Context]
+    
+    React --> API[Express Backend]
+    API --> CORS[CORS Middleware]
+    API --> Compression[Gzip Compression]
+    API --> Routes[API Routes]
+    
+    Routes --> AuthMW[JWT Auth]
+    Routes --> AdminMW[Admin Guard]
+    Routes --> Upload[Multer Upload]
+    
+    Routes --> Controllers[Controllers]
+    Controllers --> DB[(PostgreSQL)]
+    Controllers --> Supabase[Supabase Storage]
+    
+    API --> Flow[Flow Payment Gateway]
+    API --> Google[Google OAuth]
+```
+
+## Monorepo Structure
+
+```
+blackmichiestudio/
+├── package.json              # Root workspace config
+├── frontend/                 # React application
+│   ├── src/
+│   ├── public/
+│   ├── vite.config.js
+│   └── package.json
+├── backend/                  # Express API
+│   ├── index.js              # Entry point
+│   ├── routes/               # API routes
+│   ├── controllers/          # Business logic
+│   ├── middleware/           # Auth, upload, etc.
+│   ├── lib/                  # Database, utilities
+│   ├── uploads/              # User-uploaded files
+│   └── package.json
+└── OPTIMIZACIONES.md         # Performance docs
+```
+
+<Note>
+  The monorepo uses **npm workspaces** to manage dependencies across frontend and backend, enabling shared tooling and simplified dependency management.
+</Note>
+
+## Development Workflow
+
+### Available Scripts
+
+From the root directory:
+
+```bash
+npm run frontend    # Start Vite dev server (port 5173)
+npm run backend     # Start Express with nodemon (port 3000)
+npm run ngrok       # Expose backend via ngrok tunnel
+npm run dev         # Run all three in parallel
+```
+
+### Environment Setup
+
+The backend requires these environment variables:
+
+```bash
+# Database
+DATABASE_URL=postgresql://...          # Or individual DB_* vars
+DB_HOST=localhost
+DB_NAME=blackmichiestudio
+DB_USER=postgres
+DB_PASSWORD=***
+
+# Authentication
+JWT_SECRET=***
+
+# Supabase (for image storage)
+SUPABASE_URL=https://...supabase.co
+SUPABASE_ANON_KEY=***
+SUPABASE_SERVICE_KEY=***
+
+# Payment Gateway (Flow)
+FLOW_API_KEY=***
+FLOW_SECRET_KEY=***
+
+# Server
+PORT=3000
+NODE_ENV=development
+```
+
+## Performance Optimizations
+
+The platform implements several production-ready optimizations:
+
+### 1. Code Splitting
+- Vendor chunk: React, React DOM, React Router (~140KB)
+- UI chunk: Lucide React, Swiper (~80KB)
+- Utils chunk: Axios (~30KB)
+- **Result**: 40-50% reduction in initial bundle size
+
+### 2. Lazy Loading
+- Route-based code splitting with `React.lazy()`
+- Intersection Observer for images
+- Loads content only when visible in viewport
+
+### 3. Server-Side Compression
+- Gzip compression for all responses >1KB
+- 70% reduction in data transfer
+
+### 4. Smart Caching
+- Images: 30 days cache
+- JS/CSS bundles: 1 year cache (with hash)
+- API responses: 5 minutes cache
+
+### 5. API Pagination
+- Products loaded in batches of 20
+- Reduces initial load from ~2MB to ~200KB
+
+<Card title="Performance Metrics" icon="gauge">
+  See [OPTIMIZACIONES.md](file:///home/daytona/workspace/source/OPTIMIZACIONES.md) for detailed performance analysis:
+  - First Load: **8-10s → 2-3s** (75% improvement)
+  - Lighthouse Score: **45 → 85+** (88% improvement)
+  - Repeat Load: **3s → 300ms** (90% improvement)
+</Card>
+
+## Security Architecture
+
+### Authentication Flow
+
+1. User submits credentials to `/api/auth/login`
+2. Backend validates against PostgreSQL `usuarios` table
+3. Password verified with bcrypt (10 rounds)
+4. JWT token generated with 24h expiration
+5. Token stored in client localStorage
+6. Subsequent requests include `Authorization: Bearer <token>` header
+
+### Authorization Layers
+
+```javascript
+// Route protection example
+app.use('/api/admin', requireAuth, requireAdmin, adminRoutes);
+app.use('/api/client', requireAuth, clientRoutes);
+```
+
+- `requireAuth`: Validates JWT token
+- `requireAdmin`: Checks `rol = 'admin'` in database
+
+### CORS Configuration
+
+The backend uses a **permissive CORS policy** for development:
+
+```javascript
+// Allow all origins (development mode)
+res.setHeader('Access-Control-Allow-Origin', origin || '*');
+res.setHeader('Access-Control-Allow-Credentials', 'true');
+```
+
+<Warning>
+  In production, restrict CORS to specific domains:
+  ```javascript
+  const allowedOrigins = ['https://blackmichiestudio.com'];
+  ```
+</Warning>
+
+## Deployment Architecture
+
+### Production Environment (Render.com)
+
+- **Backend**: Deployed as a Web Service
+- **Frontend**: Built and served via CDN
+- **Database**: Supabase PostgreSQL
+- **File Storage**: Supabase Storage for product images
+
+### Health Monitoring
+
+The backend exposes health check endpoints:
+
+```bash
+GET /health          # Server health status
+GET /test-db         # Database connection test
+GET /api/test        # API routing test
+```
+
+### Keep-Alive Service
+
+Prevents Render.com free tier from sleeping:
+
+```javascript:backend/lib/keepAlive.js
+// Pings server every 14 minutes
+setInterval(() => {
+  axios.get(`${BACKEND_URL}/health`);
+}, 14 * 60 * 1000);
+```
+
+## Data Flow
+
+### Product Purchase Flow
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant React
+    participant Express
+    participant PostgreSQL
+    participant Flow
+    
+    User->>React: Add to cart
+    React->>React: Update CartContext
+    User->>React: Proceed to checkout
+    React->>Express: POST /api/payments/create
+    Express->>PostgreSQL: Create pedido (status: pendiente)
+    Express->>Flow: Initialize payment
+    Flow-->>User: Redirect to payment page
+    User->>Flow: Complete payment
+    Flow->>Express: Webhook callback
+    Express->>PostgreSQL: Update pedido (status: pagado)
+    Express->>User: Email confirmation
+```
+
+## Next Steps
+
+Explore detailed architecture documentation:
+
+<CardGroup cols={3}>
+  <Card title="Frontend" icon="react" href="/architecture/frontend">
+    React components, routing, state management
+  </Card>
+  <Card title="Backend" icon="server" href="/architecture/backend">
+    Express routes, middleware, controllers
+  </Card>
+  <Card title="Database" icon="database" href="/architecture/database">
+    PostgreSQL schema, tables, relationships
+  </Card>
+</CardGroup>

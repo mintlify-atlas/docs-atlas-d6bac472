@@ -1,0 +1,175 @@
+---
+title: 'Google OAuth Login'
+api: 'POST /api/auth/google-login'
+description: 'Authenticate or register a user with Google OAuth'
+---
+
+## Endpoint
+
+```
+POST /api/auth/google-login
+```
+
+Authenticates a user using Google OAuth 2.0. If the user doesn't exist, automatically creates a new account. Returns a JWT token valid for 7 days.
+
+## Request Body
+
+<ParamField body="idToken" type="string" required>
+  Google ID token obtained from Google Sign-In client library. This token is validated against Google's servers before processing.
+</ParamField>
+
+## Response
+
+<ResponseField name="user" type="object">
+  User information object (existing or newly created)
+  
+  <ResponseField name="user.id" type="integer">
+    Unique user identifier
+  </ResponseField>
+  
+  <ResponseField name="user.nombre" type="string">
+    User's name from Google profile
+  </ResponseField>
+  
+  <ResponseField name="user.email" type="string">
+    User's email from Google account
+  </ResponseField>
+  
+  <ResponseField name="user.rol" type="string">
+    User role - "cliente" for Google OAuth users
+  </ResponseField>
+  
+  <ResponseField name="user.imagen" type="string">
+    User's profile picture URL from Google (may be null for existing non-Google users)
+  </ResponseField>
+</ResponseField>
+
+<ResponseField name="token" type="string">
+  JWT authentication token valid for 7 days. Include this in the Authorization header as "Bearer {token}" for authenticated requests.
+</ResponseField>
+
+## Example Request
+
+```bash cURL
+curl -X POST https://api.blackmichi.com/api/auth/google-login \
+  -H "Content-Type: application/json" \
+  -d '{
+    "idToken": "eyJhbGciOiJSUzI1NiIsImtpZCI6IjE5ZmUyYTdiNjc5NTIzOTYwNmNhMGE3NTA3NjZhN2U4MjE4ZTg4ZTkiLCJ0eXAiOiJKV1QifQ..."
+  }'
+```
+
+```javascript JavaScript
+// First, get the Google ID token using Google Sign-In
+import { GoogleAuth } from '@codetrix-studio/capacitor-google-auth';
+
+const googleUser = await GoogleAuth.signIn();
+const idToken = googleUser.authentication.idToken;
+
+// Then send to your API
+const response = await fetch('https://api.blackmichi.com/api/auth/google-login', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json'
+  },
+  body: JSON.stringify({ idToken })
+});
+
+const data = await response.json();
+console.log(data.token);
+```
+
+## Example Response
+
+```json 200 Success - Existing User
+{
+  "user": {
+    "id": 42,
+    "nombre": "Juan Pérez",
+    "email": "juan.perez@gmail.com",
+    "rol": "cliente",
+    "imagen": "https://lh3.googleusercontent.com/a/default-user"
+  },
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6NDIsImVtYWlsIjoianVhbi5wZXJlekBnbWFpbC5jb20iLCJyb2wiOiJjbGllbnRlIiwiaWF0IjoxNjg5NTI0ODAwLCJleHAiOjE2OTAxMjk2MDB9.signature"
+}
+```
+
+```json 200 Success - New User Created
+{
+  "user": {
+    "id": 43,
+    "nombre": "María García",
+    "email": "maria.garcia@gmail.com",
+    "rol": "cliente",
+    "imagen": "https://lh3.googleusercontent.com/a/new-user"
+  },
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6NDMsImVtYWlsIjoibWFyaWEuZ2FyY2lhQGdtYWlsLmNvbSIsInJvbCI6ImNsaWVudGUiLCJpYXQiOjE2ODk1MjQ4MDAsImV4cCI6MTY5MDEyOTYwMH0.signature"
+}
+```
+
+```json 400 Missing Token
+{
+  "error": "Falta idToken"
+}
+```
+
+```json 500 Validation Error
+{
+  "error": "Error en login con Google"
+}
+```
+
+## Error Responses
+
+<ResponseField name="error" type="string">
+  Error message describing what went wrong
+</ResponseField>
+
+**Status Codes:**
+- `200` - Authentication successful (user logged in or created)
+- `400` - Missing idToken in request body
+- `500` - Invalid Google token or internal server error
+
+**Common Reasons for 500 Errors:**
+- Invalid or expired Google ID token
+- Google token verification failed
+- Database connection issues
+- GOOGLE_CLIENT_ID environment variable not configured
+
+## How It Works
+
+1. **Token Validation**: The Google ID token is verified against Google's servers using the configured GOOGLE_CLIENT_ID
+2. **User Lookup**: The system checks if a user with the email from Google already exists
+3. **Account Creation**: If no user exists, a new account is created with:
+   - Name from Google profile
+   - Email from Google account
+   - Profile picture URL
+   - Role set to "cliente"
+   - No password (Google OAuth users don't have passwords)
+4. **Token Generation**: A JWT token is generated and returned
+
+## Configuration Requirements
+
+The backend must have the following environment variable configured:
+
+```bash
+GOOGLE_CLIENT_ID=your-google-client-id.apps.googleusercontent.com
+```
+
+## Security Notes
+
+- Google ID tokens are validated server-side before processing
+- Users created via Google OAuth do not have passwords set
+- Profile pictures are stored as URLs pointing to Google's CDN
+- The same email cannot be used for both traditional and Google OAuth registration
+
+## Next Steps
+
+After successful authentication:
+
+1. Store the JWT token securely
+2. Include the token in subsequent API requests:
+   ```
+   Authorization: Bearer YOUR_JWT_TOKEN
+   ```
+3. The token is valid for 7 days
+4. Use the profile picture URL to display the user's avatar

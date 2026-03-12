@@ -1,0 +1,166 @@
+---
+title: 'Hero Images'
+description: 'Manage hero banner images for the homepage'
+---
+
+## Get Hero Images (Admin)
+
+<ParamField path="/api/hero-images" type="GET">
+  Retrieves all hero images for admin management interface. Returns all 6 sections with their metadata.
+</ParamField>
+
+### Authorization
+
+<Warning>
+  Requires authentication with **admin role**.
+</Warning>
+
+### Response Fields
+
+Returns an object with keys `section1` through `section6`, each containing:
+
+<ResponseField name="imageUrl" type="string">
+  Supabase storage URL of the uploaded image
+</ResponseField>
+
+<ResponseField name="title" type="string">
+  Hero section title text
+</ResponseField>
+
+<ResponseField name="subtitle" type="string">
+  Hero section subtitle text
+</ResponseField>
+
+<ResponseField name="buttonText" type="string">
+  Call-to-action button text
+</ResponseField>
+
+<ResponseField name="categoria" type="string">
+  Associated product category
+</ResponseField>
+
+### Example Request
+
+```bash cURL
+curl -X GET https://api.blackmichi.com/api/hero-images \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN"
+```
+
+### Example Response
+
+```json
+{
+  "section1": {
+    "imageUrl": "https://supabase.co/.../hero-section1.jpg",
+    "title": "Nuevos Diseños",
+    "subtitle": "Descubre nuestra colección primavera",
+    "buttonText": "Ver Colección",
+    "categoria": "primavera-2024"
+  },
+  "section2": null,
+  "section3": {
+    "imageUrl": "https://supabase.co/.../hero-section3.jpg",
+    "title": "Ofertas Especiales",
+    "subtitle": "Hasta 30% de descuento",
+    "buttonText": "Comprar Ahora",
+    "categoria": "ofertas"
+  },
+  "section4": null,
+  "section5": null,
+  "section6": null
+}
+```
+
+---
+
+## Upload Hero Image
+
+<ParamField path="/api/admin/hero-images" type="POST">
+  Uploads or updates a hero image for a specific section. Automatically deletes the old image from Supabase storage.
+</ParamField>
+
+### Authorization
+
+<Warning>
+  Requires authentication with **admin role**.
+</Warning>
+
+### Body Parameters (multipart/form-data)
+
+<ParamField body="image" type="file" required>
+  Image file (JPEG, JPG, PNG, WEBP). Max size: 5MB. Sent as multipart form data.
+</ParamField>
+
+<ParamField body="section" type="string" required>
+  Section identifier: `section1`, `section2`, `section3`, `section4`, `section5`, or `section6`
+</ParamField>
+
+<ParamField body="title" type="string" required>
+  Hero section title
+</ParamField>
+
+<ParamField body="subtitle" type="string">
+  Hero section subtitle (optional)
+</ParamField>
+
+<ParamField body="buttonText" type="string">
+  Call-to-action button text (optional)
+</ParamField>
+
+<ParamField body="categoria" type="string">
+  Associated product category (optional)
+</ParamField>
+
+### Example Request
+
+```bash cURL
+curl -X POST https://api.blackmichi.com/api/admin/hero-images \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -F "image=@/path/to/hero-image.jpg" \
+  -F "section=section1" \
+  -F "title=Nuevos Diseños" \
+  -F "subtitle=Descubre nuestra colección primavera" \
+  -F "buttonText=Ver Colección" \
+  -F "categoria=primavera-2024"
+```
+
+### Example Response
+
+```json
+{
+  "ok": true,
+  "message": "✅ section1 actualizado correctamente",
+  "data": {
+    "imageUrl": "https://supabase.co/.../hero-section1.jpg",
+    "title": "Nuevos Diseños",
+    "subtitle": "Descubre nuestra colección primavera",
+    "buttonText": "Ver Colección",
+    "categoria": "primavera-2024",
+    "section": "section1"
+  }
+}
+```
+
+### Error Responses
+
+```json 400 - Invalid Section
+{
+  "error": "Sección inválida. Debe ser section1-section6"
+}
+```
+
+```json 400 - Missing Required Fields
+{
+  "error": "Se requieren título e imagen"
+}
+```
+
+## Implementation Details
+
+The hero images system uses:
+- **Supabase Storage**: Images are uploaded to the BlackMichiEstudio bucket
+- **PostgreSQL**: Metadata stored in `hero_images` table with UPSERT logic
+- **Multer**: In-memory upload processing with 5MB limit
+- **Auto-cleanup**: Old images are automatically deleted from Supabase when replaced
+
+See `heroImagesController.js:74` for upload implementation and `heroImages.routes.js:12` for multer configuration.

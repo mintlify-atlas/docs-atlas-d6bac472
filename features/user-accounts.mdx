@@ -1,0 +1,722 @@
+---
+title: 'User Authentication & Accounts'
+description: 'User registration, login, and Google OAuth integration'
+icon: 'user-shield'
+---
+
+## Overview
+
+Black Michi Estudio supports both traditional email/password authentication and Google OAuth login. All authentication uses **JWT tokens** for session management.
+
+## Authentication Methods
+
+<CardGroup cols={2}>
+  <Card title="Email/Password" icon="envelope">
+    Traditional registration and login with bcrypt password hashing
+  </Card>
+  <Card title="Google OAuth" icon="google">
+    One-click sign-in with Google accounts
+  </Card>
+</CardGroup>
+
+## User Data Model
+
+Users are stored in the `usuarios` table:
+
+```sql
+CREATE TABLE usuarios (
+  id SERIAL PRIMARY KEY,
+  nombre VARCHAR(255) NOT NULL,
+  email VARCHAR(255) UNIQUE NOT NULL,
+  password VARCHAR(255),  -- NULL for Google OAuth users
+  rol VARCHAR(50) DEFAULT 'cliente',  -- 'cliente' or 'admin'
+  imagen VARCHAR(500),  -- Profile picture URL
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
+);
+```
+
+## Backend: Authentication API
+
+### Routes Configuration
+
+```javascript
+// backend/routes/auth.js
+const express = require('express');
+const router = express.Router();
+const authController = require('../controllers/authController');
+
+router.post('/register', authController.register);
+router.post('/login', authController.login);
+router.post('/google-login', authController.googleLogin);
+
+module.exports = router;
+```
+
+### JWT Token Generation
+
+All successful authentications return a JWT token:
+
+```javascript
+// backend/controllers/authController.js:11
+const JWT_SECRET = process.env.JWT_SECRET || 'supersecret';
+
+function generateToken(user) {
+  return jwt.sign(
+    { id: user.id, email: user.email, rol: user.rol },
+    JWT_SECRET,
+    { expiresIn: '7d' }  // 7-day expiration
+  );
+}
+```
+
+<Warning>
+  Always set a strong `JWT_SECRET` in production. Never use the default value.
+</Warning>
+
+## Traditional Registration
+
+<Accordion title="POST /api/auth/register">
+  Creates a new user account with email/password.
+  
+  ```javascript
+  // backend/controllers/authController.js:20
+  async function register(req, res) {
+    const { nombre, email, password } = req.body;
+
+    try {
+      // Hash password with bcrypt (10 rounds)
+      const hashed = await bcrypt.hash(password, 10);
+      
+      // Insert user with 'cliente' role
+      const result = await pool.query(
+        'INSERT INTO usuarios (nombre, email, password, rol) VALUES ($1, $2, $3, $4) RETURNING id, nombre, email, rol',
+        [nombre, email, hashed, 'cliente']
+      );
+      
+      const user = result.rows[0];
+      
+      // Return user data and JWT token
+      res.json({ 
+        user, 
+        token: generateToken(user) 
+      });
+    } catch (err) {
+      console.error(err);
+      res.status(400).json({ error: 'Error al registrar usuario' });
+    }
+  }
+  ```
+  
+  **Request:**
+  ```json
+  {
+    "nombre": "Juan Pérez",
+    "email": "juan@example.com",
+    "password": "securePassword123"
+  }
+  ```
+  
+  **Response:**
+  ```json
+  {
+    "user": {
+      "id": 42,
+      "nombre": "Juan Pérez",
+      "email": "juan@example.com",
+      "rol": "cliente"
+    },
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+  }
+  ```
+</Accordion>
+
+## Traditional Login
+
+<Accordion title="POST /api/auth/login">
+  Authenticates existing user with email/password.
+  
+  ```javascript
+  // backend/controllers/authController.js:38
+  async function login(req, res) {
+    const { email, password } = req.body;
+
+    try {
+      // Find user by email
+      const result = await pool.query('SELECT * FROM usuarios WHERE email = $1', [email]);
+      
+      if (result.rows.length === 0) {
+        return res.status(400).json({ error: 'Usuario no encontrado' });
+      }
+
+      const user = result.rows[0];
+      
+      // Verify password with bcrypt
+      const valid = await bcrypt.compare(password, user.password);
+      
+      if (!valid) {
+        return res.status(400).json({ error: 'Contraseña incorrecta' });
+      }
+
+      // Return sanitized user data and token
+      res.json({ 
+        user: { 
+          id: user.id, 
+          nombre: user.nombre, 
+          email: user.email, 
+          rol: user.rol 
+        }, 
+        token: generateToken(user) 
+      });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Error en login' });
+    }
+  }
+  ```
+  
+  **Request:**
+  ```json
+  {
+    "email": "juan@example.com",
+    "password": "securePassword123"
+  }
+  ```
+  
+  **Response:** Same format as registration
+</Accordion>
+
+## Google OAuth Login
+
+### Setup
+
+Configure Google OAuth in Google Cloud Console and set environment variable:
+
+```bash
+GOOGLE_CLIENT_ID=your_google_client_id.apps.googleusercontent.com
+```
+
+### Backend Implementation
+
+<Accordion title="POST /api/auth/google-login">
+  Verifies Google ID token and creates/updates user.
+  
+  ```javascript
+  // backend/controllers/authController.js:57
+  const { OAuth2Client } = require('google-auth-library');
+  const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
+  const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID);
+
+  async function googleLogin(req, res) {
+    const { idToken } = req.body;
+    
+    if (!idToken) {
+      return res.status(400).json({ error: 'Falta idToken' });
+    }
+
+    try {
+      // Verify Google ID token
+      const ticket = await googleClient.verifyIdToken({
+        idToken,
+        audience: GOOGLE_CLIENT_ID
+      });
+      
+      const payload = ticket.getPayload();
+      const { email, name, picture } = payload;
+
+      // Check if user exists
+      let result = await pool.query('SELECT * FROM usuarios WHERE email = $1', [email]);
+      let user;
+      
+      if (result.rows.length === 0) {
+        // Create new user (no password needed)
+        result = await pool.query(
+          'INSERT INTO usuarios (nombre, email, rol, imagen) VALUES ($1, $2, $3, $4) RETURNING id, nombre, email, rol, imagen',
+          [name, email, 'cliente', picture]
+        );
+        user = result.rows[0];
+      } else {
+        user = result.rows[0];
+      }
+
+      res.json({ user, token: generateToken(user) });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Error en login con Google' });
+    }
+  }
+  ```
+  
+  **Request:**
+  ```json
+  {
+    "idToken": "eyJhbGciOiJSUzI1NiIsImtpZCI6IjY4ZDk..."
+  }
+  ```
+  
+  **Response:**
+  ```json
+  {
+    "user": {
+      "id": 43,
+      "nombre": "Juan Pérez",
+      "email": "juan@gmail.com",
+      "rol": "cliente",
+      "imagen": "https://lh3.googleusercontent.com/a/..."
+    },
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+  }
+  ```
+</Accordion>
+
+## Authentication Middleware
+
+Protect routes with JWT verification:
+
+```javascript
+// backend/middleware/auth.js
+const jwt = require('jsonwebtoken');
+const JWT_SECRET = process.env.JWT_SECRET || 'supersecret';
+
+// Verify JWT token
+function requireAuth(req, res, next) {
+  const token = req.headers.authorization?.split(' ')[1];
+  
+  if (!token) {
+    return res.status(401).json({ error: 'No token provided' });
+  }
+
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    req.user = decoded;  // Attach user to request
+    next();
+  } catch (err) {
+    return res.status(401).json({ error: 'Invalid token' });
+  }
+}
+
+// Verify admin role
+function requireAdmin(req, res, next) {
+  if (req.user.rol !== 'admin') {
+    return res.status(403).json({ error: 'Forbidden: Admin only' });
+  }
+  next();
+}
+
+module.exports = { requireAuth, requireAdmin };
+```
+
+### Usage Example
+
+```javascript
+// Protect admin routes
+router.post('/productos',
+  requireAuth,      // Must be logged in
+  requireAdmin,     // Must be admin
+  productosController.createProduct
+);
+```
+
+## User Roles
+
+Two roles are supported:
+
+<Tabs>
+  <Tab title="cliente (Default)">
+    **Permissions:**
+    - Browse products
+    - Add to cart
+    - Place orders
+    - View own order history
+    - Leave product reviews
+    
+    **Default for:** All registrations
+  </Tab>
+  
+  <Tab title="admin">
+    **Permissions:**
+    - All cliente permissions
+    - Create/edit/delete products
+    - View all orders
+    - Update order status
+    - Manage users
+    - View analytics dashboard
+    
+    **Access:** Must be manually set in database
+    
+    ```sql
+    UPDATE usuarios SET rol = 'admin' WHERE email = 'admin@example.com';
+    ```
+  </Tab>
+</Tabs>
+
+## Admin User Management
+
+Admins can manage users through the admin panel:
+
+### Get All Users
+
+```javascript
+// backend/controllers/adminController.js:93
+exports.getAllUsers = async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT id, nombre, email, rol, created_at
+      FROM usuarios
+      ORDER BY created_at DESC
+    `);
+
+    res.json(result.rows);
+  } catch (error) {
+    console.error("❌ Error obteniendo usuarios:", error);
+    res.status(500).json({ error: "Error obteniendo usuarios" });
+  }
+};
+```
+
+### Update User Role
+
+```javascript
+// backend/controllers/adminController.js:109
+exports.updateUserRole = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { rol } = req.body;
+
+    await pool.query(
+      `UPDATE usuarios SET rol = $1 WHERE id = $2`,
+      [rol, id]
+    );
+
+    res.json({ ok: true });
+  } catch (error) {
+    console.error("❌ Error actualizando rol del usuario:", error);
+    res.status(500).json({ error: "Error actualizando usuario" });
+  }
+};
+```
+
+### Delete User
+
+```javascript
+// backend/controllers/adminController.js:127
+exports.deleteUser = async (req, res) => {
+  try {
+    const { id } = req.params;
+    await pool.query(`DELETE FROM usuarios WHERE id = $1`, [id]);
+    res.json({ ok: true });
+  } catch (error) {
+    console.error("❌ Error eliminando usuario:", error);
+    res.status(500).json({ error: "Error eliminando usuario" });
+  }
+};
+```
+
+## Frontend: Auth Context
+
+Manage authentication state client-side with React Context:
+
+```jsx
+// Example implementation pattern
+import { createContext, useState, useEffect } from 'react';
+
+export const AuthContext = createContext();
+
+export function AuthProvider({ children }) {
+  const [user, setUser] = useState(null);
+  const [token, setToken] = useState(localStorage.getItem('token'));
+
+  useEffect(() => {
+    if (token) {
+      // Parse JWT to get user data
+      try {
+        const payload = JSON.parse(atob(token.split('.')[1]));
+        setUser({
+          id: payload.id,
+          email: payload.email,
+          rol: payload.rol
+        });
+      } catch (err) {
+        // Invalid token
+        logout();
+      }
+    }
+  }, [token]);
+
+  const login = (userData, authToken) => {
+    setUser(userData);
+    setToken(authToken);
+    localStorage.setItem('token', authToken);
+    localStorage.setItem('user', JSON.stringify(userData));
+  };
+
+  const logout = () => {
+    setUser(null);
+    setToken(null);
+    localStorage.removeItem('token');
+    localStorage.removeItem('user');
+  };
+
+  return (
+    <AuthContext.Provider value={{ user, token, login, logout, isAdmin: user?.rol === 'admin' }}>
+      {children}
+    </AuthContext.Provider>
+  );
+}
+```
+
+## Frontend: Protected Routes
+
+Restrict access to authenticated users:
+
+```jsx
+import { Navigate } from 'react-router-dom';
+import useAuth from '../hooks/useAuth';
+
+function ProtectedRoute({ children, adminOnly = false }) {
+  const { user, token } = useAuth();
+
+  if (!token) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (adminOnly && user?.rol !== 'admin') {
+    return <Navigate to="/" replace />;
+  }
+
+  return children;
+}
+
+export default ProtectedRoute;
+```
+
+### Usage
+
+```jsx
+<Routes>
+  <Route path="/login" element={<Login />} />
+  <Route path="/register" element={<Register />} />
+  
+  {/* Protected user routes */}
+  <Route path="/profile" element={
+    <ProtectedRoute>
+      <Profile />
+    </ProtectedRoute>
+  } />
+  
+  {/* Admin-only routes */}
+  <Route path="/admin/*" element={
+    <ProtectedRoute adminOnly>
+      <AdminLayout />
+    </ProtectedRoute>
+  } />
+</Routes>
+```
+
+## API Request Authentication
+
+Include JWT token in API requests:
+
+```javascript
+// services/api.js
+import axios from 'axios';
+
+const api = axios.create({
+  baseURL: import.meta.env.VITE_API_URL
+});
+
+// Attach token to all requests
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem('token');
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+// Handle 401 responses
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error.response?.status === 401) {
+      // Token expired or invalid
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+      window.location.href = '/login';
+    }
+    return Promise.reject(error);
+  }
+);
+
+export default api;
+```
+
+## Google OAuth Frontend Integration
+
+Integrate Google Sign-In button:
+
+```jsx
+import { GoogleOAuthProvider, GoogleLogin } from '@react-oauth/google';
+import { useNavigate } from 'react-router-dom';
+import useAuth from '../hooks/useAuth';
+import api from '../services/api';
+
+function Login() {
+  const navigate = useNavigate();
+  const { login } = useAuth();
+
+  const handleGoogleSuccess = async (credentialResponse) => {
+    try {
+      const response = await api.post('/auth/google-login', {
+        idToken: credentialResponse.credential
+      });
+
+      login(response.data.user, response.data.token);
+      navigate('/');
+    } catch (error) {
+      console.error('Google login failed:', error);
+    }
+  };
+
+  return (
+    <GoogleOAuthProvider clientId={import.meta.env.VITE_GOOGLE_CLIENT_ID}>
+      <div className="login-container">
+        <h1>Iniciar Sesión</h1>
+        
+        <GoogleLogin
+          onSuccess={handleGoogleSuccess}
+          onError={() => console.log('Login Failed')}
+          useOneTap
+        />
+        
+        {/* Traditional login form */}
+      </div>
+    </GoogleOAuthProvider>
+  );
+}
+```
+
+## Security Best Practices
+
+<AccordionGroup>
+  <Accordion title="Password Security">
+    - Minimum 8 characters
+    - Bcrypt with 10 rounds
+    - Never store plain text passwords
+    - Never log passwords
+    
+    ```javascript
+    // Good
+    const hashed = await bcrypt.hash(password, 10);
+    
+    // Bad
+    console.log('User password:', password);  // NEVER!
+    ```
+  </Accordion>
+  
+  <Accordion title="JWT Security">
+    - Use strong secret (32+ random characters)
+    - Set reasonable expiration (7 days max for web apps)
+    - Store securely (httpOnly cookies in production)
+    - Validate on every request
+    
+    ```javascript
+    // Production recommendation
+    const JWT_SECRET = crypto.randomBytes(64).toString('hex');
+    const expiresIn = '7d';
+    ```
+  </Accordion>
+  
+  <Accordion title="SQL Injection Prevention">
+    - Always use parameterized queries
+    - Never concatenate user input into SQL
+    
+    ```javascript
+    // Good
+    pool.query('SELECT * FROM usuarios WHERE email = $1', [email]);
+    
+    // Bad - SQL injection vulnerability!
+    pool.query(`SELECT * FROM usuarios WHERE email = '${email}'`);
+    ```
+  </Accordion>
+  
+  <Accordion title="OAuth Token Validation">
+    - Always verify Google ID tokens server-side
+    - Don't trust client-provided user data
+    - Use official Google OAuth library
+    
+    ```javascript
+    // Verify token with Google
+    const ticket = await googleClient.verifyIdToken({
+      idToken,
+      audience: GOOGLE_CLIENT_ID
+    });
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Common Issues & Solutions
+
+<AccordionGroup>
+  <Accordion title="Token expired errors">
+    **Symptom:** Users logged out unexpectedly
+    
+    **Solution:** Implement token refresh or extend expiration
+    
+    ```javascript
+    // Check token expiration
+    const decoded = jwt.decode(token);
+    const isExpired = decoded.exp * 1000 < Date.now();
+    
+    if (isExpired) {
+      // Redirect to login
+      logout();
+    }
+    ```
+  </Accordion>
+  
+  <Accordion title="CORS issues with Google OAuth">
+    **Symptom:** Google login fails with CORS error
+    
+    **Solution:** Add authorized origins in Google Cloud Console
+    
+    - Go to Google Cloud Console
+    - Navigate to APIs & Services > Credentials
+    - Add `http://localhost:5173` (dev) and your production URL
+  </Accordion>
+  
+  <Accordion title="Email already exists error">
+    **Symptom:** Registration fails for existing email
+    
+    **Solution:** Handle unique constraint gracefully
+    
+    ```javascript
+    try {
+      await pool.query('INSERT INTO usuarios...');
+    } catch (error) {
+      if (error.code === '23505') {  // Unique violation
+        return res.status(400).json({ 
+          error: 'Este email ya está registrado' 
+        });
+      }
+      throw error;
+    }
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Related Documentation
+
+<CardGroup cols={3}>
+  <Card title="Admin Panel" icon="gauge" href="/features/admin-panel">
+    Admin dashboard and permissions
+  </Card>
+  
+  <Card title="Payment Processing" icon="credit-card" href="/features/payment-processing">
+    User data in checkout flow
+  </Card>
+  
+  <Card title="Product Reviews" icon="star" href="/features/product-catalog">
+    User-generated content
+  </Card>
+</CardGroup>

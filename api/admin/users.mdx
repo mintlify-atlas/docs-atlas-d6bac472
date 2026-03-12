@@ -1,0 +1,148 @@
+---
+title: 'User Management'
+description: 'Admin endpoints for managing users'
+---
+
+## Get All Users
+
+<ParamField path="/api/admin/usuarios" type="GET">
+  Retrieves a list of all registered users with basic information.
+</ParamField>
+
+### Authorization
+
+<Warning>
+  Requires authentication with **admin role**. Include JWT token in Authorization header.
+</Warning>
+
+### Response Fields
+
+<ResponseField name="id" type="integer">
+  User ID
+</ResponseField>
+
+<ResponseField name="nombre" type="string">
+  User's full name
+</ResponseField>
+
+<ResponseField name="email" type="string">
+  User's email address
+</ResponseField>
+
+<ResponseField name="rol" type="string">
+  User role (e.g., "cliente", "admin")
+</ResponseField>
+
+<ResponseField name="created_at" type="timestamp">
+  Account creation timestamp
+</ResponseField>
+
+### Example Request
+
+```bash cURL
+curl -X GET https://api.blackmichi.com/api/admin/usuarios \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN"
+```
+
+### Example Response
+
+```json
+[
+  {
+    "id": 1,
+    "nombre": "María González",
+    "email": "maria@example.com",
+    "rol": "cliente",
+    "created_at": "2024-01-15T10:30:00Z"
+  },
+  {
+    "id": 2,
+    "nombre": "Admin User",
+    "email": "admin@blackmichi.com",
+    "rol": "admin",
+    "created_at": "2024-01-10T08:00:00Z"
+  }
+]
+```
+
+---
+
+## Update User Role
+
+<ParamField path="/api/admin/usuarios/:id/rol" type="PUT">
+  Updates the role of a specific user.
+</ParamField>
+
+### Authorization
+
+<Warning>
+  Requires authentication with **admin role**.
+</Warning>
+
+### Path Parameters
+
+<ParamField path="id" type="integer" required>
+  The user ID to update
+</ParamField>
+
+### Body Parameters
+
+<ParamField body="rol" type="string" required>
+  The new role to assign (e.g., "cliente", "admin")
+</ParamField>
+
+### Example Request
+
+```bash cURL
+curl -X PUT https://api.blackmichi.com/api/admin/usuarios/5/rol \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"rol": "admin"}'
+```
+
+### Example Response
+
+```json
+{
+  "ok": true
+}
+```
+
+---
+
+## Delete User
+
+<ParamField path="/api/admin/usuarios/:id" type="DELETE">
+  Permanently deletes a user from the system.
+</ParamField>
+
+### Authorization
+
+<Warning>
+  Requires authentication with **admin role**. This action is irreversible.
+</Warning>
+
+### Path Parameters
+
+<ParamField path="id" type="integer" required>
+  The user ID to delete
+</ParamField>
+
+### Example Request
+
+```bash cURL
+curl -X DELETE https://api.blackmichi.com/api/admin/usuarios/8 \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN"
+```
+
+### Example Response
+
+```json
+{
+  "ok": true
+}
+```
+
+## Implementation Details
+
+See `adminController.js:93` for user management implementation. All endpoints require `requireAuth` and `requireAdmin` middleware from `middleware/auth.js`.

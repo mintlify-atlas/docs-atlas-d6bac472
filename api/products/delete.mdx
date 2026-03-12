@@ -1,0 +1,109 @@
+---
+title: 'Delete Product'
+api: 'DELETE /api/productos/:id'
+description: 'Permanently delete a product (admin only)'
+---
+
+## Endpoint
+
+```
+DELETE /api/productos/:id
+```
+
+Permanently delete a product from the database. This operation cannot be undone.
+
+## Authentication
+
+This endpoint requires admin authentication. Include a valid JWT token in the Authorization header.
+
+<ParamField header="Authorization" type="string" required>
+  Bearer token for admin authentication
+  
+  ```
+  Authorization: Bearer <your_jwt_token>
+  ```
+</ParamField>
+
+## Path Parameters
+
+<ParamField path="id" type="integer" required>
+  The unique identifier of the product to delete
+</ParamField>
+
+## Response
+
+<ResponseField name="ok" type="boolean">
+  Indicates successful product deletion
+</ResponseField>
+
+## Example Request
+
+```bash
+curl -X DELETE https://api.blackmichi.com/api/productos/1 \
+  -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+```
+
+## Example Response
+
+```json
+{
+  "ok": true
+}
+```
+
+## Error Responses
+
+<ResponseField name="error" type="string">
+  Error message description
+</ResponseField>
+
+### 401 Unauthorized
+
+Returned when the authentication token is missing or invalid.
+
+### 403 Forbidden
+
+Returned when the authenticated user is not an admin.
+
+### 500 Internal Server Error
+
+```json
+{
+  "error": "Error eliminando producto"
+}
+```
+
+Returned when there is a database error during deletion. This can occur even if the product doesn't exist (the deletion will still return success in that case).
+
+## Important Notes
+
+- **This operation is permanent and cannot be undone**
+- The product is completely removed from the database
+- Images stored in Supabase Storage are **not automatically deleted**
+- You may need to manually clean up orphaned images from Supabase Storage
+- The product cache is invalidated after successful deletion
+- Related data in other tables may be affected depending on foreign key constraints
+- Both `requireAuth` and `requireAdmin` middleware are applied
+
+## Cascade Behavior
+
+Depending on your database schema:
+- Orders containing this product may be affected
+- Category associations are automatically removed
+- Consider the impact on historical order data before deletion
+
+## Alternative: Soft Delete
+
+Instead of permanently deleting products, consider setting `activo = false` using the [Update Product](/api/products/update) endpoint. This approach:
+- Preserves historical data
+- Maintains referential integrity with orders
+- Allows products to be reactivated later
+- Keeps images accessible
+
+## Manual Cleanup
+
+After deleting a product, you may want to:
+
+1. Remove associated images from Supabase Storage
+2. Check for orphaned category records
+3. Review order history to ensure data consistency

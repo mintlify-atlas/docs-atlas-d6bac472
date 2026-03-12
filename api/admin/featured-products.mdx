@@ -1,0 +1,163 @@
+---
+title: 'Featured Products'
+description: 'Manage featured products displayed on the homepage'
+---
+
+## Get Featured Products
+
+<ParamField path="/api/featured" type="GET">
+  Retrieves the list of featured products with their details. This endpoint is public and does not require authentication.
+</ParamField>
+
+### Response Fields
+
+<ResponseField name="id" type="integer">
+  Product ID
+</ResponseField>
+
+<ResponseField name="titulo" type="string">
+  Product title
+</ResponseField>
+
+<ResponseField name="precio" type="number">
+  Product price
+</ResponseField>
+
+<ResponseField name="imagen_principal" type="string">
+  URL of the product's main image
+</ResponseField>
+
+<ResponseField name="position" type="integer">
+  Display position (lower numbers appear first)
+</ResponseField>
+
+### Example Request
+
+```bash cURL
+curl -X GET https://api.blackmichi.com/api/featured
+```
+
+### Example Response
+
+```json
+[
+  {
+    "id": 42,
+    "titulo": "Vestido Floral Primavera",
+    "precio": 1299.00,
+    "imagen_principal": "https://supabase.co/.../vestido-floral.jpg",
+    "position": 1
+  },
+  {
+    "id": 18,
+    "titulo": "Blusa Elegante",
+    "precio": 899.00,
+    "imagen_principal": "https://supabase.co/.../blusa-elegante.jpg",
+    "position": 2
+  },
+  {
+    "id": 67,
+    "titulo": "Pantalón de Lino",
+    "precio": 1499.00,
+    "imagen_principal": "https://supabase.co/.../pantalon-lino.jpg",
+    "position": 3
+  }
+]
+```
+
+---
+
+## Add Featured Product
+
+<ParamField path="/api/admin/featured" type="POST">
+  Adds a product to the featured list with a specified display position.
+</ParamField>
+
+### Authorization
+
+<Warning>
+  Requires authentication with **admin role**.
+</Warning>
+
+### Body Parameters
+
+<ParamField body="producto_id" type="integer" required>
+  The ID of the product to feature
+</ParamField>
+
+<ParamField body="position" type="integer" required>
+  Display position for the featured product (1 = first position)
+</ParamField>
+
+### Example Request
+
+```bash cURL
+curl -X POST https://api.blackmichi.com/api/admin/featured \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "producto_id": 42,
+    "position": 1
+  }'
+```
+
+### Example Response
+
+```json
+{
+  "message": "Producto destacado agregado"
+}
+```
+
+---
+
+## Remove Featured Product
+
+<ParamField path="/api/admin/featured/:id" type="DELETE">
+  Removes a product from the featured list.
+</ParamField>
+
+### Authorization
+
+<Warning>
+  Requires authentication with **admin role**.
+</Warning>
+
+### Path Parameters
+
+<ParamField path="id" type="integer" required>
+  The featured_productos table ID (not the product ID) to remove
+</ParamField>
+
+### Example Request
+
+```bash cURL
+curl -X DELETE https://api.blackmichi.com/api/admin/featured/5 \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN"
+```
+
+### Example Response
+
+```json
+{
+  "message": "Producto destacado eliminado"
+}
+```
+
+## Implementation Details
+
+Featured products are stored in the `featured_productos` table with a JOIN to the `productos` table:
+
+```sql
+SELECT 
+  p.id,
+  p.titulo,
+  p.precio,
+  p.imagen_principal,
+  f.position
+FROM featured_productos f
+JOIN productos p ON p.id = f.producto_id
+ORDER BY f.position ASC
+```
+
+See `featuredController.js:4` for the implementation details.

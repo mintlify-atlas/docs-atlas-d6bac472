@@ -1,0 +1,63 @@
+---
+title: 'Dashboard Statistics'
+description: 'Get administrative statistics and metrics'
+---
+
+## Get Dashboard Stats
+
+<ParamField path="/api/admin/stats" type="GET">
+  Retrieves aggregate statistics for the admin dashboard including total sales, orders, users, and products.
+</ParamField>
+
+### Authorization
+
+<Warning>
+  Requires authentication with **admin role**. Include JWT token in Authorization header.
+</Warning>
+
+### Response Fields
+
+<ResponseField name="totalVentas" type="number">
+  Total sales amount from all non-canceled orders
+</ResponseField>
+
+<ResponseField name="totalPedidos" type="number">
+  Total count of all orders in the system
+</ResponseField>
+
+<ResponseField name="totalUsuarios" type="number">
+  Total count of registered users
+</ResponseField>
+
+<ResponseField name="totalProductos" type="number">
+  Total count of products in the catalog
+</ResponseField>
+
+### Example Request
+
+```bash cURL
+curl -X GET https://api.blackmichi.com/api/admin/stats \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN"
+```
+
+### Example Response
+
+```json
+{
+  "totalVentas": 125480.50,
+  "totalPedidos": 342,
+  "totalUsuarios": 1205,
+  "totalProductos": 89
+}
+```
+
+## Implementation Details
+
+The dashboard stats endpoint performs aggregate queries on the PostgreSQL database:
+
+- **Sales**: `SUM(total)` from `pedidos` table where `estado != 'cancelado'`
+- **Orders**: `COUNT(*)` from `pedidos` table
+- **Users**: `COUNT(*)` from `usuarios` table  
+- **Products**: `COUNT(*)` from `productos` table
+
+See `adminController.js:64` for the implementation.

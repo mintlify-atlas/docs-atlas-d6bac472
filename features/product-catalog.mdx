@@ -1,0 +1,498 @@
+---
+title: 'Product Catalog Management'
+description: 'Comprehensive guide to managing products in Black Michi Estudio e-commerce platform'
+icon: 'boxes-stacked'
+---
+
+## Overview
+
+The product catalog system provides complete CRUD operations for managing your 3D printed products inventory. Products support multiple images, categories, stock tracking, and are stored in PostgreSQL with Supabase for image storage.
+
+## Product Data Model
+
+Products in Black Michi include the following attributes:
+
+<CardGroup cols={2}>
+  <Card title="Basic Information" icon="info-circle">
+    - **titulo**: Product name/title
+    - **slug**: URL-friendly identifier
+    - **precio**: Price in CLP (Chilean Pesos)
+    - **descripcion**: Short description
+  </Card>
+  
+  <Card title="Inventory & Media" icon="warehouse">
+    - **stock**: Available quantity
+    - **imagen_principal**: Main product image
+    - **imagenes_adicionales**: Array of additional images
+    - **categoria_id**: Reference to category
+  </Card>
+</CardGroup>
+
+## API Endpoints
+
+### Public Endpoints
+
+<Accordion title="GET /api/productos - List all products">
+  **Response includes 5-minute cache** to optimize performance.
+  
+  ```javascript
+  // backend/controllers/productosController.js:240
+  exports.getAllProducts = async (req, res) => {
+    const now = Date.now();
+    if (cache.products && now - cache.timestamp < cache.ttl)
+      return res.json(cache.products);
+
+    const result = await pool.query(`
+      SELECT p.*, c.nombre categoria_nombre
+      FROM productos p
+      LEFT JOIN categorias c ON p.categoria_id = c.id
+      WHERE p.activo = true
+      ORDER BY p.created_at DESC
+    `);
+
+    cache.products = result.rows;
+    cache.timestamp = now;
+    res.json(result.rows);
+  };
+  ```
+  
+  **Response:**
+  ```json
+  [
+    {
+      "id": 1,
+      "titulo": "Mini Maceta Geometrica",
+      "slug": "mini-maceta-geometrica",
+      "precio": 8500,
+      "stock": 15,
+      "imagen_principal": "https://...",
+      "imagenes_adicionales": ["https://...", "https://..."],
+      "categoria_nombre": "Decoracion",
+      "created_at": "2025-01-15T10:30:00Z"
+    }
+  ]
+  ```
+</Accordion>
+
+<Accordion title="GET /api/productos/:id - Get single product">
+  Retrieves detailed information for a specific product.
+  
+  ```javascript
+  // backend/controllers/productosController.js:277
+  exports.getProductById = async (req, res) => {
+    const { id } = req.params;
+    const result = await pool.query(
+      `SELECT p.*,c.nombre categoria_nombre
+       FROM productos p
+       LEFT JOIN categorias c ON p.categoria_id=c.id
+       WHERE p.id=$1`,
+      [id]
+    );
+
+    if (!result.rows.length)
+      return res.status(404).json({ error: "Producto no encontrado" });
+
+    res.json(result.rows[0]);
+  };
+  ```
+</Accordion>
+
+### Admin Endpoints
+
+<Accordion title="POST /api/productos - Create product (Admin only)">
+  Creates a new product with image upload support. Requires authentication and admin role.
+  
+  **Middleware Stack:**
+  - `requireAuth` - JWT validation
+  - `requireAdmin` - Role verification
+  - `uploadMiddleware.array("images", 10)` - Handles up to 10 images
+  
+  ```javascript
+  // backend/routes/productos.js:21
+  router.post("/",
+    requireAuth,
+    requireAdmin,
+    uploadMiddleware.array("images", 10),
+    productosController.createProduct
+  );
+  ```
+  
+  **Controller Logic:**
+  ```javascript
+  // backend/controllers/productosController.js:25
+  exports.createProduct = async (req, res) => {
+    const { nombre, precio, stock, categoria, descripcion } = req.body;
+    let imagenPrincipal = null;
+    let imagenesAdicionales = [];
+
+    // Upload images to Supabase
+    if (req.files?.length) {
+      const productSlug = nombre.toLowerCase().replace(/\s+/g, "-");
+      const main = await supabaseService.uploadProductImage(
+        req.files[0].buffer,
+        productSlug
+      );
+      imagenPrincipal = main.images.card;
+
+      // Upload additional images
+      if (req.files.length > 1) {
+        const uploads = await Promise.all(
+          req.files.slice(1).map(file =>
+            supabaseService.uploadProductImage(file.buffer, productSlug)
+          )
+        );
+        imagenesAdicionales = uploads.map(u => u.images.card);
+      }
+    }
+
+    // Generate slug and handle category
+    const slug = nombre.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "");
+    
+    let categoriaId = null;
+    if (categoria) {
+      const result = await pool.query(
+        `INSERT INTO categorias(nombre)
+         VALUES($1)
+         ON CONFLICT(nombre) DO UPDATE SET nombre = EXCLUDED.nombre
+         RETURNING id`,
+        [categoria]
+      );
+      categoriaId = result.rows[0].id;
+    }
+
+    // Insert product
+    await pool.query(
+      `INSERT INTO productos
+      (titulo,slug,precio,descripcion,imagen_principal,imagenes_adicionales,categoria_id,stock,activo)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,true)`,
+      [nombre, slug, Number(precio), descripcion, imagenPrincipal, imagenesAdicionales, categoriaId, Number(stock)]
+    );
+
+    invalidateCache();
+    res.json({ ok: true });
+  };
+  ```
+</Accordion>
+
+<Accordion title="PUT /api/productos/:id - Update product (Admin only)">
+  Updates an existing product. Can update images, metadata, and inventory.
+  
+  ```javascript
+  // backend/controllers/productosController.js:107
+  exports.updateProduct = async (req, res) => {
+    const { id } = req.params;
+    const { titulo, precio, stock, categoria, descripcion } = req.body;
+
+    // Fetch existing product
+    const product = await pool.query("SELECT * FROM productos WHERE id=$1", [id]);
+    if (!product.rows.length)
+      return res.status(404).json({ error: "Producto no encontrado" });
+
+    let imagenPrincipal = product.rows[0].imagen_principal;
+    let imagenesAdicionales = product.rows[0].imagenes_adicionales || [];
+
+    // Handle new image uploads
+    if (req.files?.length) {
+      const productSlug = titulo.toLowerCase().replace(/\s+/g, "-");
+      const main = await supabaseService.uploadProductImage(
+        req.files[0].buffer,
+        req.files[0].originalname,
+        productSlug
+      );
+      imagenPrincipal = main.publicUrl;
+
+      if (req.files.length > 1) {
+        const uploads = await Promise.all(
+          req.files.slice(1).map(file =>
+            supabaseService.uploadProductImage(file.buffer, file.originalname, productSlug)
+          )
+        );
+        imagenesAdicionales = uploads.map(u => u.publicUrl);
+      }
+    }
+
+    const slug = titulo.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "");
+
+    // Update product
+    const result = await pool.query(
+      `UPDATE productos
+       SET titulo=$1, slug=$2, precio=$3, descripcion=$4,
+           imagen_principal=$5, imagenes_adicionales=$6,
+           categoria_id=$7, stock=$8, updated_at=NOW()
+       WHERE id=$9
+       RETURNING *`,
+      [titulo, slug, Number(precio), descripcion, imagenPrincipal, imagenesAdicionales, categoriaId, Number(stock), id]
+    );
+
+    invalidateCache();
+    res.json(result.rows[0]);
+  };
+  ```
+</Accordion>
+
+<Accordion title="DELETE /api/productos/:id - Delete product (Admin only)">
+  Permanently removes a product from the catalog.
+  
+  ```javascript
+  // backend/controllers/productosController.js:214
+  exports.deleteProduct = async (req, res) => {
+    const { id } = req.params;
+    await pool.query("DELETE FROM productos WHERE id=$1", [id]);
+    invalidateCache();
+    res.json({ ok: true });
+  };
+  ```
+</Accordion>
+
+## Frontend: Product Display
+
+### Product Detail Page
+
+The product detail page (`frontend/src/pages/ProductDetail.jsx`) provides a rich viewing experience:
+
+<Steps>
+  <Step title="Image Gallery">
+    Multi-image gallery with zoom functionality and navigation controls.
+    
+    ```jsx
+    // frontend/src/pages/ProductDetail.jsx:252
+    <div className="relative overflow-hidden rounded-xl bg-secondary/30 aspect-square group"
+      onMouseMove={handleImageZoom}
+      onMouseEnter={() => setIsZoomed(true)}
+      onMouseLeave={() => setIsZoomed(false)}
+    >
+      <img
+        src={mainImage}
+        alt={product.titulo}
+        className={`w-full h-full object-contain transition-transform duration-300 ${
+          isZoomed ? 'scale-150' : ''
+        }`}
+        style={{ transformOrigin: `${zoomPosition.x}% ${zoomPosition.y}%` }}
+      />
+    </div>
+    ```
+  </Step>
+  
+  <Step title="Product Information">
+    Displays title, price, category, stock status, and description.
+    
+    ```jsx
+    // frontend/src/pages/ProductDetail.jsx:330
+    <div className="space-y-6">
+      {product.categoria_nombre && (
+        <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-primary/10 rounded-full">
+          <Package className="w-4 h-4 text-primary" />
+          <span className="text-sm font-medium text-primary">{product.categoria_nombre}</span>
+        </div>
+      )}
+      
+      <h1 className="text-3xl md:text-4xl font-display font-extrabold text-foreground leading-tight">
+        {product.titulo}
+      </h1>
+      
+      <div className="flex items-center gap-4">
+        <span className={`text-sm font-medium ${
+          stock > 0 ? "text-emerald-400" : "text-rose-400"
+        }`}>
+          {stock > 0 ? "✓ En stock" : "✗ Agotado"}
+        </span>
+      </div>
+    </div>
+    ```
+  </Step>
+  
+  <Step title="Add to Cart">
+    Quantity selector with stock validation and cart integration.
+    
+    ```jsx
+    // frontend/src/pages/ProductDetail.jsx:435
+    <button
+      className="btn-add-cart w-full"
+      onClick={() => {
+        if (!isStockExceeded(product)) {
+          for (let i = 0; i < quantity; i++) {
+            addToCart({
+              id: product.id,
+              titulo: product.titulo,
+              precio: product.precio,
+              imagen: getImageUrl(product.imagen_principal),
+              stock: product.stock
+            });
+          }
+        }
+      }}
+      disabled={isStockExceeded(product)}
+    >
+      {isStockExceeded(product) ? "Sin stock disponible" : "Agregar al carrito"}
+    </button>
+    ```
+  </Step>
+  
+  <Step title="Tabbed Content">
+    Description, specifications, and customer reviews in organized tabs.
+    
+    ```jsx
+    // frontend/src/pages/ProductDetail.jsx:482
+    <div className="glass-panel rounded-2xl overflow-hidden border border-border mb-8">
+      <nav className="flex space-x-1 px-6">
+        <button onClick={() => setActiveTab("description")}>Descripción</button>
+        <button onClick={() => setActiveTab("specs")}>Especificaciones</button>
+        <button onClick={() => setActiveTab("reviews")}>Reseñas</button>
+      </nav>
+    </div>
+    ```
+  </Step>
+</Steps>
+
+## Admin: Product Management
+
+### Adding Products
+
+Admins can add products via the dashboard form:
+
+```jsx
+// frontend/src/admin/components/AddProductForm.jsx
+<form onSubmit={handleSubmit}>
+  <input name="nombre" placeholder="Nombre del producto" required />
+  <input name="precio" type="number" placeholder="Precio" required />
+  <input name="stock" type="number" placeholder="Stock" required />
+  <input name="categoria" placeholder="Categoría" />
+  <textarea name="descripcion" placeholder="Descripción" />
+  <input type="file" name="imagenes" multiple accept="image/*" />
+  <button type="submit">Crear Producto</button>
+</form>
+```
+
+### Managing Products
+
+The Products page (`frontend/src/admin/pages/Products.jsx`) provides a complete management interface:
+
+<Tabs>
+  <Tab title="List View">
+    Table display with edit/delete actions.
+    
+    ```jsx
+    // frontend/src/admin/pages/Products.jsx:62
+    const columns = [
+      { header: "ID", accessor: "id" },
+      { header: "Nombre", accessor: "titulo" },
+      { header: "Precio", accessor: "precio", cell: (value) => `$${value}` },
+      { header: "Stock", accessor: "stock" },
+      {
+        header: "Acciones",
+        cell: (_, row) => (
+          <div className="flex gap-2">
+            <button onClick={() => deleteProduct(row.id)}>Borrar</button>
+            <button onClick={() => handleEditClick(row)}>Editar</button>
+          </div>
+        )
+      }
+    ];
+    ```
+  </Tab>
+  
+  <Tab title="Edit Form">
+    Inline editing form with validation.
+    
+    ```jsx
+    // frontend/src/admin/pages/Products.jsx:105
+    {editingProduct && (
+      <form onSubmit={handleSubmit}>
+        <input
+          value={formData.titulo}
+          onChange={(e) => handleInputChange("titulo", e.target.value)}
+        />
+        <input
+          type="number"
+          value={formData.precio}
+          onChange={(e) => handleInputChange("precio", Number(e.target.value))}
+        />
+        <input
+          type="number"
+          value={formData.stock}
+          onChange={(e) => handleInputChange("stock", Number(e.target.value))}
+        />
+        <button type="submit">Guardar cambios</button>
+      </form>
+    )}
+    ```
+  </Tab>
+</Tabs>
+
+## Performance Optimization
+
+### Caching Strategy
+
+Products are cached server-side for 5 minutes to reduce database load:
+
+```javascript
+// backend/controllers/productosController.js:10
+const cache = {
+  products: null,
+  timestamp: 0,
+  ttl: 5 * 60 * 1000  // 5 minutes
+};
+
+const invalidateCache = () => {
+  cache.products = null;
+  cache.timestamp = 0;
+};
+```
+
+Cache is automatically invalidated on:
+- Product creation
+- Product update
+- Product deletion
+
+### Image Optimization
+
+Images are stored in Supabase Storage with automatic optimization:
+- Multiple sizes generated (card, detail views)
+- CDN delivery for fast loading
+- Lazy loading on frontend
+
+<Info>
+  The `getImageUrl()` utility function (frontend/src/utils/getImageUrl.js) handles proper image URL construction for both Supabase and legacy URLs.
+</Info>
+
+## Best Practices
+
+<AccordionGroup>
+  <Accordion title="Always validate stock before adding to cart">
+    ```jsx
+    if (!isStockExceeded(product)) {
+      addToCart(product);
+    }
+    ```
+  </Accordion>
+  
+  <Accordion title="Slugs must be unique and URL-safe">
+    ```javascript
+    const slug = nombre
+      .toLowerCase()
+      .replace(/\s+/g, "-")
+      .replace(/[^a-z0-9-]/g, "");
+    ```
+  </Accordion>
+  
+  <Accordion title="Handle missing images gracefully">
+    ```jsx
+    <img
+      src={product.imagen_principal || "/placeholder.svg"}
+      onError={(e) => { e.target.src = "/placeholder.svg"; }}
+    />
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Related Documentation
+
+<CardGroup cols={2}>
+  <Card title="Shopping Cart" icon="shopping-cart" href="/features/shopping-cart">
+    Learn how products integrate with the cart system
+  </Card>
+  
+  <Card title="Admin Panel" icon="gauge" href="/features/admin-panel">
+    Complete admin dashboard overview
+  </Card>
+</CardGroup>

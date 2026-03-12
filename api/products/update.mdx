@@ -1,0 +1,211 @@
+---
+title: 'Update Product'
+api: 'PUT /api/productos/:id'
+description: 'Update an existing product (admin only)'
+---
+
+## Endpoint
+
+```
+PUT /api/productos/:id
+```
+
+Update an existing product's information and optionally replace its images. When new images are uploaded, they completely replace the existing images.
+
+## Authentication
+
+This endpoint requires admin authentication. Include a valid JWT token in the Authorization header.
+
+<ParamField header="Authorization" type="string" required>
+  Bearer token for admin authentication
+  
+  ```
+  Authorization: Bearer <your_jwt_token>
+  ```
+</ParamField>
+
+## Path Parameters
+
+<ParamField path="id" type="integer" required>
+  The unique identifier of the product to update
+</ParamField>
+
+## Request Body
+
+This endpoint accepts `multipart/form-data` to support file uploads.
+
+<ParamField body="titulo" type="string" required>
+  Product title/name. Used to regenerate the slug.
+</ParamField>
+
+<ParamField body="precio" type="number" required>
+  Product price
+</ParamField>
+
+<ParamField body="stock" type="number" required>
+  Stock quantity
+</ParamField>
+
+<ParamField body="categoria" type="string" optional>
+  Category name. If the category doesn't exist, it will be created automatically.
+</ParamField>
+
+<ParamField body="descripcion" type="string" optional>
+  Product description
+</ParamField>
+
+<ParamField body="images" type="file[]" optional>
+  Array of image files (max 10). If provided, completely replaces existing images. The first image becomes the main product image.
+</ParamField>
+
+## Response
+
+Returns the updated product object with all fields.
+
+<ResponseField name="id" type="integer">
+  Unique product identifier
+</ResponseField>
+
+<ResponseField name="titulo" type="string">
+  Updated product title
+</ResponseField>
+
+<ResponseField name="slug" type="string">
+  Regenerated URL-friendly identifier
+</ResponseField>
+
+<ResponseField name="precio" type="number">
+  Updated product price
+</ResponseField>
+
+<ResponseField name="descripcion" type="string" optional>
+  Updated product description
+</ResponseField>
+
+<ResponseField name="imagen_principal" type="string">
+  URL to the main product image
+</ResponseField>
+
+<ResponseField name="imagenes_adicionales" type="array" optional>
+  Array of URLs to additional product images
+</ResponseField>
+
+<ResponseField name="categoria_id" type="integer" optional>
+  Category identifier
+</ResponseField>
+
+<ResponseField name="stock" type="integer">
+  Updated stock quantity
+</ResponseField>
+
+<ResponseField name="activo" type="boolean">
+  Product active status
+</ResponseField>
+
+<ResponseField name="created_at" type="timestamp">
+  Product creation timestamp (unchanged)
+</ResponseField>
+
+<ResponseField name="updated_at" type="timestamp">
+  Updated to current timestamp
+</ResponseField>
+
+## Example Request
+
+```bash
+curl -X PUT https://api.blackmichi.com/api/productos/1 \
+  -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." \
+  -F "titulo=Camiseta Premium Actualizada" \
+  -F "precio=54.99" \
+  -F "stock=25" \
+  -F "categoria=Ropa" \
+  -F "descripcion=Camiseta premium de algodón orgánico - edición actualizada" \
+  -F "images=@/path/to/new-image.jpg"
+```
+
+## Example Response
+
+```json
+{
+  "id": 1,
+  "titulo": "Camiseta Premium Actualizada",
+  "slug": "camiseta-premium-actualizada",
+  "precio": 54.99,
+  "descripcion": "Camiseta premium de algodón orgánico - edición actualizada",
+  "imagen_principal": "https://supabase.co/storage/v1/object/public/productos/camiseta-premium-actualizada.webp",
+  "imagenes_adicionales": null,
+  "categoria_id": 2,
+  "stock": 25,
+  "activo": true,
+  "created_at": "2026-03-10T10:30:00Z",
+  "updated_at": "2026-03-12T15:45:00Z"
+}
+```
+
+## Error Responses
+
+<ResponseField name="error" type="string">
+  Error message description
+</ResponseField>
+
+### 401 Unauthorized
+
+Returned when the authentication token is missing or invalid.
+
+### 403 Forbidden
+
+Returned when the authenticated user is not an admin.
+
+### 404 Not Found
+
+```json
+{
+  "error": "Producto no encontrado"
+}
+```
+
+Returned when the product with the specified ID does not exist.
+
+### 500 Internal Server Error
+
+```json
+{
+  "error": "Error actualizando producto"
+}
+```
+
+## Image Update Behavior
+
+**Important**: When images are provided in the update request:
+
+1. All existing images are replaced (not merged)
+2. The first new image becomes the `imagen_principal`
+3. Additional images replace the `imagenes_adicionales` array
+4. If no images are provided, existing images are preserved
+5. New images are uploaded to Supabase Storage with updated product slug
+
+## Slug Regeneration
+
+The slug is regenerated from the `titulo` field on every update:
+- Converted to lowercase
+- Spaces replaced with hyphens
+- Special characters removed (only a-z, 0-9, and hyphens allowed)
+
+Example: "Camiseta Premium Actualizada" → "camiseta-premium-actualizada"
+
+## Category Handling
+
+If a category name is provided:
+- The system checks if a category with that name exists
+- If it exists, the existing category ID is used
+- If it doesn't exist, a new category is created automatically
+- Category matching is case-sensitive
+
+## Notes
+
+- Maximum 10 images can be uploaded per product
+- The product cache is invalidated after successful update
+- The `updated_at` timestamp is automatically set to the current time
+- Images are stored in Supabase Storage and optimized as WebP format
+- Both `requireAuth` and `requireAdmin` middleware are applied
+- Old images in Supabase Storage are not automatically deleted (manual cleanup may be needed)

@@ -1,0 +1,900 @@
+---
+title: 'Installation'
+description: 'Complete installation guide for Black Michi Estudio e-commerce platform'
+---
+
+## Overview
+
+Black Michi Estudio is a full-stack e-commerce platform built with:
+
+- **Frontend**: React 18 + Vite + Tailwind CSS
+- **Backend**: Node.js + Express + PostgreSQL
+- **Architecture**: Monorepo with npm workspaces
+
+<Note>
+  This guide covers local development setup, Docker deployment, and production deployment on Render.
+</Note>
+
+## Installation Methods
+
+<CardGroup cols={3}>
+
+<Card title="Local Setup" icon="laptop-code">
+  Install on your local machine for development
+</Card>
+
+<Card title="Docker" icon="docker">
+  Run the complete stack with Docker Compose
+</Card>
+
+<Card title="Production" icon="cloud">
+  Deploy to Render or other cloud platforms
+</Card>
+
+</CardGroup>
+
+---
+
+## Local Development Setup
+
+### System Requirements
+
+<CardGroup cols={2}>
+
+<Card title="Required">
+  - Node.js ≥ 18.0.0
+  - npm ≥ 9.0.0
+  - PostgreSQL ≥ 16.0
+  - Git
+</Card>
+
+<Card title="Recommended">
+  - 8GB RAM minimum
+  - 10GB free disk space
+  - Unix-based OS (Linux/macOS)
+</Card>
+
+</CardGroup>
+
+### Step 1: Clone Repository
+
+```bash
+git clone <repository-url>
+cd blackmichiestudio
+```
+
+### Step 2: Install Dependencies
+
+The project uses **npm workspaces** to manage both frontend and backend:
+
+```bash
+npm install
+```
+
+This single command installs dependencies for:
+- Root workspace (`concurrently`)
+- Frontend workspace (`react`, `vite`, `tailwindcss`, etc.)
+- Backend workspace (`express`, `pg`, `jsonwebtoken`, etc.)
+
+<Accordion title="View full dependency list">
+
+**Root dependencies:**
+```json
+{
+  "devDependencies": {
+    "concurrently": "^8.2.2"
+  }
+}
+```
+
+**Backend dependencies:**
+```json
+{
+  "dependencies": {
+    "@supabase/supabase-js": "^2.98.0",
+    "axios": "^1.13.2",
+    "bcrypt": "^6.0.0",
+    "compression": "^1.7.4",
+    "cors": "^2.8.6",
+    "dotenv": "^16.4.5",
+    "express": "^4.22.1",
+    "google-auth-library": "^10.5.0",
+    "jsonwebtoken": "^9.0.2",
+    "morgan": "^1.10.1",
+    "multer": "^2.0.2",
+    "pg": "^8.16.3",
+    "sharp": "^0.34.5"
+  }
+}
+```
+
+**Frontend dependencies:**
+```json
+{
+  "dependencies": {
+    "axios": "^1.12.2",
+    "html2canvas": "^1.4.1",
+    "jspdf": "^4.0.0",
+    "lucide-react": "^0.544.0",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-router-dom": "^6.30.1",
+    "swiper": "^12.0.2"
+  }
+}
+```
+
+</Accordion>
+
+### Step 3: Database Setup
+
+#### Create PostgreSQL Database
+
+```bash
+# Connect to PostgreSQL
+psql -U postgres
+
+# Create database
+CREATE DATABASE blackmichiestudio;
+
+# Exit psql
+\q
+```
+
+#### Import Database Schema
+
+The `backend/schema.sql` file contains the complete database structure:
+
+```bash
+psql -U postgres -d blackmichiestudio -f backend/schema.sql
+```
+
+<Accordion title="Database schema overview">
+
+The schema includes the following tables:
+
+- **usuarios**: User accounts with authentication
+- **categorias**: Product categories
+- **productos**: Products with details, images, and variants
+- **producto_imagenes**: Product image gallery
+- **carrito**: Shopping cart items
+- **commerce_orders**: Order management with Flow payment integration
+- **order_items**: Individual items in orders
+- **resenas**: Product reviews and ratings
+- **hero_images**: Homepage hero banners
+- **featured_products**: Featured product configurations
+
+</Accordion>
+
+#### Test Database Connection
+
+The backend includes a database test utility:
+
+```bash
+cd backend
+node lib/test-db.js
+```
+
+Expected output:
+```bash
+✅ Conectado a PostgreSQL
+Database config: { mode: 'local/manual', ... }
+```
+
+### Step 4: Environment Configuration
+
+#### Backend Environment Variables
+
+Create `backend/.env`:
+
+```bash backend/.env
+# Database Configuration
+DB_HOST=localhost
+DB_PORT=5432
+DB_NAME=blackmichiestudio
+DB_USER=postgres
+DB_PASSWORD=your_password
+
+# Alternative: Use DATABASE_URL (takes precedence)
+# DATABASE_URL=postgresql://user:password@host:5432/database
+
+# Server Configuration
+NODE_ENV=development
+PORT=3000
+FRONTEND_URL=http://localhost:5173
+
+# Authentication
+JWT_SECRET=your_secure_random_jwt_secret_minimum_32_characters
+
+# Google OAuth (Optional)
+GOOGLE_CLIENT_ID=your_google_client_id
+GOOGLE_CLIENT_SECRET=your_google_client_secret
+
+# Supabase Storage (Optional)
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_KEY=your_supabase_anon_key
+
+# Flow Payment Gateway (Optional)
+FLOW_API_KEY=your_flow_api_key
+```
+
+<Warning>
+  **Security**: Never commit `.env` files to version control. The `.gitignore` is already configured to exclude them.
+</Warning>
+
+<Accordion title="Environment variables explained">
+
+| Variable | Description | Required |
+|----------|-------------|----------|
+| `DB_HOST` | PostgreSQL host | Yes (if not using DATABASE_URL) |
+| `DB_PORT` | PostgreSQL port | Yes (default: 5432) |
+| `DB_NAME` | Database name | Yes |
+| `DB_USER` | Database user | Yes |
+| `DB_PASSWORD` | Database password | Yes |
+| `DATABASE_URL` | Full connection string (overrides individual DB vars) | No |
+| `NODE_ENV` | Environment mode (`development` or `production`) | Yes |
+| `PORT` | Backend server port | Yes (default: 3000) |
+| `FRONTEND_URL` | Frontend URL for CORS | Yes |
+| `JWT_SECRET` | Secret key for JWT tokens | Yes |
+| `GOOGLE_CLIENT_ID` | Google OAuth client ID | No |
+| `GOOGLE_CLIENT_SECRET` | Google OAuth client secret | No |
+| `SUPABASE_URL` | Supabase project URL | No |
+| `SUPABASE_KEY` | Supabase anonymous key | No |
+| `FLOW_API_KEY` | Flow payment gateway API key | No |
+
+</Accordion>
+
+#### Frontend Environment Variables
+
+Create `frontend/.env` from the example:
+
+```bash
+cp frontend/.env.example frontend/.env
+```
+
+For local development:
+
+```bash frontend/.env
+# API Configuration
+# For local development:
+VITE_API_BASE_URL=http://localhost:3000
+
+# For production (Render):
+# VITE_API_BASE_URL=https://blackmichi-backend-latest.onrender.com
+```
+
+<Note>
+  Vite requires environment variables to be prefixed with `VITE_` to be exposed to the browser.
+</Note>
+
+### Step 5: Run Development Servers
+
+#### Available Scripts
+
+<CodeGroup>
+
+```bash Root - Run everything
+npm run dev
+# Starts frontend, backend, and ngrok concurrently
+```
+
+```bash Root - Frontend only
+npm run frontend
+# Equivalent to: npm run dev --prefix frontend
+```
+
+```bash Root - Backend only
+npm run backend
+# Equivalent to: npm run dev --prefix backend
+```
+
+```bash Frontend - Development
+cd frontend
+npm run dev
+# Vite dev server with HMR on http://localhost:5173
+```
+
+```bash Backend - Development
+cd backend
+npm run dev
+# Nodemon with auto-reload on http://localhost:3000
+```
+
+```bash Backend - Production
+cd backend
+npm start
+# Node without auto-reload
+```
+
+</CodeGroup>
+
+#### Development Workflow
+
+For the best development experience:
+
+```bash
+# Terminal 1: Run both servers
+npm run dev
+
+# Or separate terminals:
+# Terminal 1: Frontend
+npm run frontend
+
+# Terminal 2: Backend
+npm run backend
+```
+
+**Expected console output:**
+
+```bash
+[frontend] 
+[frontend] VITE v7.1.7  ready in 823 ms
+[frontend] 
+[frontend] ➜  Local:   http://localhost:5173/
+[frontend] ➜  Network: use --host to expose
+
+[backend] 
+[backend] ╔════════════════════════════════════════════════════════════╗
+[backend] ║                    🚀 BACKEND INICIADO 🚀                  ║
+[backend] ║                   VERSIÓN: CORS ULTRA 2.0                 ║
+[backend] ║              Todos los orígenes permitidos ✅              ║
+[backend] ╚════════════════════════════════════════════════════════════╝
+[backend] 
+[backend] 🔍 Verificando configuración...
+[backend] Database config: { mode: 'local/manual', ... }
+[backend] ✅ Pool de conexión a BD inicializado
+[backend] ✅ Conectado a PostgreSQL
+[backend] 🚀 Servidor corriendo en http://localhost:3000
+```
+
+### Step 6: Verify Installation
+
+<Steps>
+
+<Step title="Check backend health">
+  ```bash
+  curl http://localhost:3000/health
+  ```
+  
+  Expected response:
+  ```json
+  {
+    "status": "healthy",
+    "timestamp": "2026-03-12T10:00:00.000Z",
+    "uptime": 12345
+  }
+  ```
+</Step>
+
+<Step title="Test database connection">
+  ```bash
+  cd backend
+  npm run test-db
+  ```
+  
+  Should show successful connection message.
+</Step>
+
+<Step title="Access frontend">
+  Open http://localhost:5173 in your browser.
+  
+  You should see the Black Michi Estudio homepage.
+</Step>
+
+<Step title="Check API connectivity">
+  Open browser console (F12) and verify:
+  ```
+  🔍 VITE_API_BASE_URL: http://localhost:3000
+  🔍 Final API URL: http://localhost:3000/api
+  ```
+</Step>
+
+</Steps>
+
+---
+
+## Docker Installation
+
+### Prerequisites
+
+- Docker Engine ≥ 20.10
+- Docker Compose ≥ 3.9
+
+### Quick Start with Docker
+
+The project includes a complete `docker-compose.yml` configuration:
+
+```bash
+# Build and start all services
+docker-compose up --build
+
+# Or run in detached mode
+docker-compose up -d
+```
+
+### Docker Architecture
+
+The Docker setup includes 4 services:
+
+<AccordionGroup>
+
+<Accordion title="Services overview">
+
+1. **PostgreSQL Database** (`db`)
+   - Image: `postgres:16-alpine`
+   - Port: 5432 (internal)
+   - Volume: `pgdata` for persistence
+   - Health checks enabled
+
+2. **Backend API** (`backend`)
+   - Built from `backend/Dockerfile`
+   - Port: 3000 (internal)
+   - Depends on: `db`
+   - Auto-restart enabled
+
+3. **Frontend SPA** (`frontend`)
+   - Built from `frontend/Dockerfile`
+   - Port: 80 (internal)
+   - Depends on: `backend`
+   - Nginx serve static files
+
+4. **Reverse Proxy** (`nginx`)
+   - Image: `nginx:stable-alpine`
+   - Port: 80 (exposed)
+   - Routes `/api/*` to backend
+   - Routes `/*` to frontend
+
+</Accordion>
+
+<Accordion title="View docker-compose.yml">
+
+```yaml docker-compose.yml
+version: "3.9"
+
+services:
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    expose:
+      - "80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+    networks:
+      - app-net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      - DB_HOST=db
+      - DB_PORT=5432
+      - DB_NAME=blackmichiestudio
+      - DB_USER=postgres
+      - DB_PASSWORD=hola123
+    expose:
+      - "3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - app-net
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: blackmichiestudio
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: hola123
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d blackmichiestudio"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+    networks:
+      - app-net
+
+  nginx:
+    image: nginx:stable-alpine
+    depends_on:
+      - frontend
+      - backend
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    restart: unless-stopped
+    networks:
+      - app-net
+
+networks:
+  app-net:
+    driver: bridge
+
+volumes:
+  pgdata:
+```
+
+</Accordion>
+
+</AccordionGroup>
+
+### Docker Commands
+
+<CodeGroup>
+
+```bash Start services
+docker-compose up -d
+```
+
+```bash View logs
+docker-compose logs -f
+
+# Specific service
+docker-compose logs -f backend
+```
+
+```bash Stop services
+docker-compose down
+```
+
+```bash Rebuild after changes
+docker-compose up --build
+```
+
+```bash Reset database
+docker-compose down -v
+docker-compose up -d
+```
+
+</CodeGroup>
+
+### Access the Application
+
+Once running, access:
+
+- **Application**: http://localhost
+- **Backend API**: http://localhost/api
+- **Health check**: http://localhost/health
+
+---
+
+## Production Deployment (Render)
+
+<Note>
+  Black Michi Estudio is configured for deployment on Render with separate services for frontend and backend.
+</Note>
+
+### Architecture on Render
+
+```
+┌─────────────────────────────────────────┐
+│  Frontend (Static Site / Web Service)   │
+│  https://your-app.onrender.com          │
+└────────────────┬────────────────────────┘
+                 │
+                 │ API calls
+                 ▼
+┌─────────────────────────────────────────┐
+│  Backend (Web Service)                  │
+│  https://blackmichi-backend.onrender.com│
+└────────────────┬────────────────────────┘
+                 │
+                 ▼
+┌─────────────────────────────────────────┐
+│  PostgreSQL (Managed Database)          │
+│  Internal connection                    │
+└─────────────────────────────────────────┘
+```
+
+### Step 1: Backend Service
+
+#### Create Web Service
+
+1. Go to Render Dashboard → **New** → **Web Service**
+2. Connect your repository
+3. Configure:
+   - **Name**: `blackmichi-backend`
+   - **Root Directory**: `backend`
+   - **Runtime**: `Node`
+   - **Build Command**: `npm install`
+   - **Start Command**: `npm start`
+   - **Instance Type**: Free or Starter
+
+#### Environment Variables (Backend)
+
+Add in **Environment** tab:
+
+```bash
+DATABASE_URL=postgresql://user:password@host:5432/database
+NODE_ENV=production
+PORT=3000
+FRONTEND_URL=https://your-frontend.onrender.com
+JWT_SECRET=your_secure_jwt_secret_minimum_32_characters
+
+# Optional services
+FLOW_API_KEY=your_flow_api_key
+GOOGLE_CLIENT_ID=your_google_client_id
+GOOGLE_CLIENT_SECRET=your_google_client_secret
+SUPABASE_URL=your_supabase_url
+SUPABASE_KEY=your_supabase_key
+```
+
+<Warning>
+  Make sure to set the `FRONTEND_URL` to your actual frontend URL after deploying it. Update this variable once the frontend is live.
+</Warning>
+
+#### Health Check
+
+- **Path**: `/health`
+- **Expected response**: `200 OK`
+
+### Step 2: Frontend Service
+
+#### Create Static Site or Web Service
+
+1. Go to Render Dashboard → **New** → **Static Site** (or Web Service)
+2. Connect your repository
+3. Configure:
+   - **Name**: `blackmichi-frontend`
+   - **Root Directory**: `frontend`
+   - **Build Command**: `npm install && npm run build`
+   - **Publish Directory**: `dist`
+   - **Instance Type**: Free
+
+#### Environment Variables (Frontend)
+
+Add in **Environment** tab:
+
+```bash
+VITE_API_BASE_URL=https://blackmichi-backend-latest.onrender.com
+```
+
+<Note>
+  Replace with your actual backend URL from Step 1.
+</Note>
+
+#### Alternative: Web Service (Preview Mode)
+
+If you prefer using Vite preview:
+
+- **Build Command**: `npm install && npm run build`
+- **Start Command**: `npm run preview`
+- **Port**: Auto-detected (Vite preview uses port from Render)
+
+### Step 3: PostgreSQL Database
+
+#### Create Managed Database
+
+1. Go to Render Dashboard → **New** → **PostgreSQL**
+2. Configure:
+   - **Name**: `blackmichi-db`
+   - **Database**: `blackmichiestudio`
+   - **User**: Auto-generated
+   - **Region**: Same as backend service
+   - **Instance Type**: Free or Starter
+
+3. After creation, copy the **Internal Database URL**
+
+4. Update backend's `DATABASE_URL` environment variable
+
+#### Import Schema
+
+Connect to your Render database and import the schema:
+
+```bash
+# Get connection string from Render dashboard
+export DATABASE_URL="postgresql://user:password@host/database"
+
+# Import schema
+psql $DATABASE_URL -f backend/schema.sql
+```
+
+### Step 4: Verify Deployment
+
+<Steps>
+
+<Step title="Test backend health">
+  ```bash
+  curl https://your-backend.onrender.com/health
+  ```
+</Step>
+
+<Step title="Check CORS configuration">
+  Verify backend logs show:
+  ```
+  ✅ CORS enviado para origin: https://your-frontend.onrender.com
+  ```
+</Step>
+
+<Step title="Test frontend">
+  Open `https://your-frontend.onrender.com` and check:
+  - Homepage loads correctly
+  - Products are fetched from API
+  - No CORS errors in browser console
+</Step>
+
+</Steps>
+
+### Troubleshooting Production
+
+<AccordionGroup>
+
+<Accordion title="CORS errors in production">
+  **Solution**:
+  1. Verify `FRONTEND_URL` is set correctly in backend environment
+  2. Verify `VITE_API_BASE_URL` is set correctly in frontend
+  3. Redeploy both services
+  4. Check backend logs for CORS headers
+</Accordion>
+
+<Accordion title="Slow response times">
+  Render's free tier spins down after 15 minutes of inactivity.
+  
+  **Solutions**:
+  - Upgrade to paid tier
+  - Implement keep-alive mechanism (already included in `backend/lib/keepAlive.js`)
+  - Accept 30-60 second cold start on first request
+</Accordion>
+
+<Accordion title="Database connection errors">
+  **Check**:
+  1. `DATABASE_URL` is set correctly
+  2. Database service is running
+  3. Backend and database are in same region
+  4. SSL is enabled (backend already configures this)
+  
+  View backend logs:
+  ```
+  ✅ Conectado a PostgreSQL
+  Database config: { mode: 'URL', connectionString: 'used' }
+  ```
+</Accordion>
+
+<Accordion title="Environment variables not working">
+  **For frontend**:
+  - Vite bakes env vars at build time
+  - Must rebuild after changing `VITE_API_BASE_URL`
+  - Trigger manual deploy or push a commit
+  
+  **For backend**:
+  - Changes apply on restart
+  - Use Render dashboard to restart service
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Post-Installation
+
+### Create Admin User
+
+To create an admin user for the platform:
+
+```bash
+cd backend
+node resetAdmin.js
+```
+
+Or directly via PostgreSQL:
+
+```sql
+-- Create admin user
+INSERT INTO usuarios (nombre, email, password, rol, activo)
+VALUES (
+  'Admin',
+  'admin@blackmichi.com',
+  -- Password: 'admin123' (hashed with bcrypt)
+  '$2b$10$...',  
+  'admin',
+  true
+);
+```
+
+<Warning>
+  Make sure to change the default admin password immediately after first login.
+</Warning>
+
+### Import Sample Data (Optional)
+
+If you want to start with sample products and categories:
+
+```bash
+psql -U postgres -d blackmichiestudio -f backend/migrations.sql
+```
+
+### Configure Payment Gateway
+
+If using Flow for payments in Chile:
+
+1. Get API credentials from [Flow.cl](https://www.flow.cl)
+2. Add `FLOW_API_KEY` to backend environment
+3. Configure webhook URL in Flow dashboard
+
+### Configure Google OAuth (Optional)
+
+For Google sign-in:
+
+1. Create project in [Google Cloud Console](https://console.cloud.google.com)
+2. Enable Google+ API
+3. Create OAuth 2.0 credentials
+4. Add authorized redirect URIs
+5. Add credentials to backend environment
+
+---
+
+## Build Commands Reference
+
+<CodeGroup>
+
+```bash Frontend - Development
+cd frontend
+npm run dev
+```
+
+```bash Frontend - Production Build
+cd frontend
+npm run build
+```
+
+```bash Frontend - Preview Build
+cd frontend
+npm run preview
+```
+
+```bash Frontend - Lint
+cd frontend
+npm run lint
+```
+
+```bash Backend - Development
+cd backend
+npm run dev
+```
+
+```bash Backend - Production
+cd backend
+npm start
+```
+
+```bash Backend - Test Database
+cd backend
+npm run test-db
+```
+
+```bash Root - All Services
+npm run dev
+```
+
+</CodeGroup>
+
+---
+
+## Next Steps
+
+<CardGroup cols={2}>
+
+<Card title="Environment Variables" icon="gear" href="/deployment/environment-variables">
+  Learn about all configuration options
+</Card>
+
+<Card title="Architecture" icon="code" href="/architecture/overview">
+  Understand the platform architecture
+</Card>
+
+<Card title="API Reference" icon="book" href="/api/auth/overview">
+  Explore API endpoints and integration guides
+</Card>
+
+<Card title="Deployment" icon="rocket" href="/deployment">
+  Advanced deployment strategies
+</Card>
+
+</CardGroup>

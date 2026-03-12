@@ -1,80 +1,232 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: 'Quickstart'
+description: 'Get Black Michi Estudio e-commerce platform running locally in under 5 minutes'
 ---
 
-## Get started in three steps
+<Note>
+  This guide will help you set up the complete e-commerce platform including the React frontend, Express backend, and PostgreSQL database.
+</Note>
 
-Get your documentation site running locally and make your first customization.
+## Prerequisites
 
-### Step 1: Set up your local environment
+Before you begin, ensure you have the following installed:
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+- **Node.js** 18.x or higher
+- **npm** 9.x or higher
+- **PostgreSQL** 16.x or higher
+- **Git** for cloning the repository
 
-### Step 2: Deploy your changes
+<Steps>
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+### Clone the repository
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+Clone the Black Michi Estudio repository to your local machine:
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+```bash
+git clone <repository-url>
+cd blackmichiestudio
+```
 
-### Step 3: Go live
+### Install dependencies
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+The project uses npm workspaces to manage both frontend and backend. Install all dependencies from the root:
 
-## Next steps
+```bash
+npm install
+```
 
-Now that you have your docs running, explore these key features:
+This will automatically install dependencies for both the frontend and backend workspaces.
+
+### Set up the database
+
+Create a new PostgreSQL database:
+
+```bash
+psql -U postgres
+```
+
+Then create the database:
+
+```sql
+CREATE DATABASE blackmichiestudio;
+```
+
+Import the schema:
+
+```bash
+psql -U postgres -d blackmichiestudio -f backend/schema.sql
+```
+
+<Warning>
+  Make sure PostgreSQL is running on your system before proceeding. The default port is `5432`.
+</Warning>
+
+### Configure environment variables
+
+#### Backend environment
+
+Create a `.env` file in the `backend` directory:
+
+```bash backend/.env
+DB_HOST=localhost
+DB_PORT=5432
+DB_NAME=blackmichiestudio
+DB_USER=postgres
+DB_PASSWORD=your_password
+
+JWT_SECRET=your_secure_jwt_secret_key
+NODE_ENV=development
+PORT=3000
+
+# Optional: For Google OAuth
+GOOGLE_CLIENT_ID=your_google_client_id
+GOOGLE_CLIENT_SECRET=your_google_client_secret
+
+# Optional: For Supabase storage
+SUPABASE_URL=your_supabase_url
+SUPABASE_KEY=your_supabase_key
+
+# Optional: For Flow payments
+FLOW_API_KEY=your_flow_api_key
+```
+
+#### Frontend environment
+
+Create a `.env` file in the `frontend` directory using the example:
+
+```bash
+cp frontend/.env.example frontend/.env
+```
+
+The default configuration for local development:
+
+```bash frontend/.env
+VITE_API_BASE_URL=http://localhost:3000
+```
+
+### Start the development servers
+
+You have multiple options to run the development servers:
+
+<CodeGroup>
+
+```bash Run both servers concurrently
+npm run dev
+```
+
+```bash Run frontend only
+npm run frontend
+```
+
+```bash Run backend only
+npm run backend
+```
+
+```bash Run with ngrok (for webhooks)
+npm run dev
+```
+
+</CodeGroup>
+
+<Note>
+  The `npm run dev` command will start both frontend and backend servers concurrently, plus ngrok for external access.
+</Note>
+
+**Expected output:**
+
+```bash
+[frontend] VITE v7.1.7 ready in 1234 ms
+[frontend] ➜ Local: http://localhost:5173/
+[backend] ╔════════════════════════════════════════╗
+[backend] ║      🚀 BACKEND INICIADO 🚀            ║
+[backend] ║      VERSIÓN: CORS ULTRA 2.0          ║
+[backend] ╚════════════════════════════════════════╝
+[backend] ✅ Conectado a PostgreSQL
+[backend] 🚀 Server running on http://localhost:3000
+```
+
+### Verify the installation
+
+Open your browser and navigate to:
+
+- **Frontend**: http://localhost:5173
+- **Backend health check**: http://localhost:3000/health
+
+You should see the Black Michi Estudio homepage and a healthy backend response:
+
+```json
+{
+  "status": "healthy",
+  "timestamp": "2026-03-12T10:00:00.000Z",
+  "uptime": 12345
+}
+```
+
+</Steps>
+
+## What's Next?
 
 <CardGroup cols={2}>
 
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
+<Card title="Installation" icon="download" href="/installation">
+  Learn about detailed installation options and configuration
 </Card>
 
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
+<Card title="Architecture" icon="diagram-project" href="/architecture">
+  Understand the platform architecture and technology stack
 </Card>
 
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
+<Card title="API Reference" icon="code" href="/api/auth/overview">
+  Explore all API endpoints
 </Card>
 
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
+<Card title="Deploy" icon="rocket" href="/deployment/docker">
+  Deploy to production on Render or Docker
 </Card>
 
 </CardGroup>
 
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>
+## Troubleshooting
+
+<AccordionGroup>
+
+<Accordion title="Database connection errors">
+  If you see `❌ Error al cargar la BD`, verify:
+  - PostgreSQL is running: `pg_isready`
+  - Database exists: `psql -U postgres -l | grep blackmichiestudio`
+  - Environment variables are correct in `backend/.env`
+  - Database schema is imported: `psql -U postgres -d blackmichiestudio -c "\dt"`
+</Accordion>
+
+<Accordion title="Port already in use">
+  If port 3000 or 5173 is already in use:
+  - Find the process: `lsof -i :3000` or `lsof -i :5173`
+  - Kill it: `kill -9 <PID>`
+  - Or change the port in `.env` (backend) or `vite.config.js` (frontend)
+</Accordion>
+
+<Accordion title="CORS errors in browser console">
+  The backend is configured to allow all origins in development. If you still see CORS errors:
+  - Verify `VITE_API_BASE_URL` matches your backend URL
+  - Clear browser cache and reload
+  - Check backend logs for CORS headers being sent
+</Accordion>
+
+<Accordion title="Missing dependencies errors">
+  If you see module not found errors:
+  ```bash
+  # Reinstall all dependencies
+  rm -rf node_modules frontend/node_modules backend/node_modules
+  npm install
+  ```
+</Accordion>
+
+</AccordionGroup>
+
+## Need Help?
+
+If you encounter any issues:
+
+- Check the backend logs for detailed error messages
+- Review the [Installation](/installation) guide for detailed setup instructions
+- Verify all prerequisites are installed correctly

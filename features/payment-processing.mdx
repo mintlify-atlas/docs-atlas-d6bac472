@@ -1,0 +1,997 @@
+---
+title: 'Payment Processing'
+description: 'Flow payment gateway integration for secure Chilean Peso transactions'
+icon: 'credit-card'
+---
+
+## Overview
+
+Black Michi Estudio integrates with **Flow**, a leading Chilean payment gateway, to process secure online payments. The integration supports multiple payment methods including credit/debit cards, bank transfers, and other local payment options.
+
+<Info>
+  Flow is the primary payment processor for Chile, similar to Stripe but optimized for the Chilean market with native CLP support.
+</Info>
+
+## Architecture
+
+<Steps>
+  <Step title="Checkout Initiation">
+    User completes checkout form with contact and delivery information
+  </Step>
+  <Step title="Order Creation">
+    Backend creates order record and validates inventory
+  </Step>
+  <Step title="Flow Payment Creation">
+    Backend generates Flow payment request with signed parameters
+  </Step>
+  <Step title="User Redirect">
+    User redirected to Flow's secure payment page
+  </Step>
+  <Step title="Payment Completion">
+    User completes payment on Flow platform
+  </Step>
+  <Step title="Webhook Confirmation">
+    Flow sends webhook to confirm payment status
+  </Step>
+  <Step title="Stock Update">
+    Backend updates inventory and order status
+  </Step>
+  <Step title="User Return">
+    User redirected back to store with order confirmation
+  </Step>
+</Steps>
+
+## Flow Service Configuration
+
+The FlowService class handles all Flow API interactions:
+
+```javascript
+// backend/services/flowService.js:6
+class FlowService {
+  constructor() {
+    this.apiKey = process.env.FLOW_API_KEY;
+    this.secretKey = process.env.FLOW_SECRET_KEY;
+    this.baseURL = process.env.FLOW_ENV === 'production'
+      ? 'https://www.flow.cl/api'
+      : 'https://sandbox.flow.cl/api';
+
+    console.log('🔧 Flow Service inicializado:', {
+      hasApiKey: !!this.apiKey,
+      hasSecretKey: !!this.secretKey,
+      apiKeyStart: this.apiKey?.substring(0, 10) + '***',
+      baseURL: this.baseURL
+    });
+  }
+}
+```
+
+### Environment Variables
+
+```bash
+FLOW_API_KEY=your_flow_api_key
+FLOW_SECRET_KEY=your_flow_secret_key
+FLOW_ENV=sandbox  # or 'production'
+BACKEND_URL=https://api.yourdomain.com
+FRONTEND_URL=https://yourdomain.com
+```
+
+## Payment Flow
+
+### 1. Create Payment Request
+
+The checkout process begins when the user submits the checkout form:
+
+```javascript
+// frontend/src/pages/Checkout.jsx:141
+const handlePayment = async () => {
+  // Validate form fields
+  const nombreError = validateNombre(nombre);
+  const emailError = validateEmail(email);
+  const telefonoError = validateTelefono(telefono);
+  const direccionError = validateDireccion(direccion);
+
+  if (Object.values(newErrors).some(error => error !== "")) {
+    return;
+  }
+
+  setLoading(true);
+
+  try {
+    const response = await axios.post(
+      `${import.meta.env.VITE_API_URL}/api/payments/flow/create`,
+      {
+        items: cart,
+        total: totalConEnvio,
+        email: email.trim(),
+        nombre: nombre.trim(),
+        telefono: telefono.trim(),
+        direccion: direccion.trim(),
+        notas: notas.trim(),
+      }
+    );
+
+    if (response.data.success && response.data.paymentUrl) {
+      // Store pending order info
+      const pendingOrder = {
+        pedidoId: response.data.pedidoId,
+        email,
+        total: totalConEnvio,
+        timestamp: Date.now()
+      };
+      localStorage.setItem('pendingOrder', JSON.stringify(pendingOrder));
+      
+      // Redirect to Flow
+      window.location.href = response.data.paymentUrl;
+    }
+  } catch (error) {
+    // Handle errors
+  }
+};
+```
+
+### 2. Backend Order Creation
+
+The backend creates an order with transaction handling:
+
+<Accordion title="POST /api/payments/flow/create">
+  ```javascript
+  // backend/routes/payments.js:10
+  router.post('/flow/create', async (req, res) => {
+    const { items, total, email, nombre, notas, telefono, direccion } = req.body;
+
+    try {
+      // Validate request
+      if (!email || !email.includes('@')) {
+        return res.status(400).json({
+          success: false,
+          message: 'Email inválido.'
+        });
+      }
+
+      if (!items || items.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'El carrito está vacío.'
+        });
+      }
+
+      // Generate unique commerce order ID
+      const timestamp = Date.now();
+      const randomSuffix = Math.random().toString(36).substring(2, 7).toUpperCase();
+      const commerceOrder = `BMS-${timestamp}-${randomSuffix}`;
+
+      // Start transaction
+      await db.query('BEGIN');
+
+      try {
+        // Find or create user
+        const userResult = await db.query(
+          'SELECT id FROM usuarios WHERE email = $1',
+          [email.trim().toLowerCase()]
+        );
+        const usuarioId = userResult.rows.length > 0 ? userResult.rows[0].id : null;
+
+        // Create order
+        const pedidoResult = await db.query(
+          `INSERT INTO pedidos (
+            usuario_id, comprador_nombre, comprador_email,
+            comprador_telefono, direccion_envio, total,
+            costo_envio, notas, estado, commerce_order, metodo_pago
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pendiente', $9, 'flow')
+          RETURNING id`,
+          [
+            usuarioId, nombre.trim(), email.trim().toLowerCase(),
+            telefono?.trim() || null, direccion?.trim() || 'Por coordinar',
+            total, 3500, notas?.trim() || null, commerceOrder
+          ]
+        );
+
+        const pedidoId = pedidoResult.rows[0].id;
+
+        // Validate product availability and stock
+        const productIds = items.map(item => item.id);
+        const existingProducts = await db.query(
+          'SELECT id, titulo, stock FROM productos WHERE id = ANY($1)',
+          [productIds]
+        );
+
+        // Check for missing products
+        const existingIds = existingProducts.rows.map(p => p.id);
+        const missingIds = productIds.filter(id => !existingIds.includes(id));
+
+        if (missingIds.length > 0) {
+          await db.query('ROLLBACK');
+          return res.status(400).json({
+            success: false,
+            message: `Algunos productos ya no están disponibles`,
+            productos_no_disponibles: missingIds
+          });
+        }
+
+        // Validate stock
+        const stockInsuficiente = [];
+        for (const item of items) {
+          const producto = existingProducts.rows.find(p => p.id === item.id);
+          if (producto && producto.stock < item.quantity) {
+            stockInsuficiente.push({
+              id: item.id,
+              nombre: item.nombre || item.titulo || producto.titulo,
+              disponible: producto.stock,
+              solicitado: item.quantity
+            });
+          }
+        }
+
+        if (stockInsuficiente.length > 0) {
+          await db.query('ROLLBACK');
+          return res.status(400).json({
+            success: false,
+            message: 'Stock insuficiente para algunos productos',
+            productos_sin_stock: stockInsuficiente
+          });
+        }
+
+        // Insert order items
+        for (const item of items) {
+          await db.query(
+            `INSERT INTO pedido_items (
+              pedido_id, producto_id, producto_titulo,
+              producto_imagen, cantidad, precio_unitario, subtotal
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [
+              pedidoId, item.id, item.nombre || item.titulo,
+              item.imagen || item.imagen_principal,
+              item.quantity, item.precio, item.precio * item.quantity
+            ]
+          );
+        }
+
+        // Generate Flow payment
+        const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
+        const subject = `Pedido #${pedidoId} - ${itemCount} producto${itemCount > 1 ? 's' : ''}`;
+
+        const flowResponse = await flowService.createPayment({
+          commerceOrder,
+          subject,
+          amount: total,
+          email: email.trim().toLowerCase(),
+          urlConfirmation: `${process.env.BACKEND_URL}/api/payments/flow/confirmation`,
+          urlReturn: `${process.env.BACKEND_URL}/api/payments/flow/return`
+        });
+
+        // Save Flow token
+        await db.query(
+          'UPDATE pedidos SET flow_token = $1 WHERE id = $2',
+          [flowResponse.token, pedidoId]
+        );
+
+        await db.query('COMMIT');
+
+        res.json({
+          success: true,
+          paymentUrl: `${flowResponse.url}?token=${flowResponse.token}`,
+          flowOrder: flowResponse.flowOrder,
+          pedidoId,
+          commerceOrder
+        });
+
+      } catch (error) {
+        await db.query('ROLLBACK');
+        throw error;
+      }
+
+    } catch (error) {
+      console.error('❌ Error creando pago:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error al procesar el pago',
+        error: process.env.NODE_ENV === 'development' ? error.message : undefined
+      });
+    }
+  });
+  ```
+</Accordion>
+
+### 3. Flow Payment Creation
+
+The Flow service creates a payment with HMAC signature:
+
+```javascript
+// backend/services/flowService.js:39
+async createPayment(paymentData) {
+  console.log('\n🚀 === INICIO createPayment ===');
+  console.log('📦 Datos recibidos:', JSON.stringify(paymentData, null, 2));
+
+  const params = {
+    apiKey: this.apiKey,
+    commerceOrder: paymentData.commerceOrder,
+    subject: paymentData.subject,
+    currency: 'CLP',
+    amount: parseInt(paymentData.amount),
+    email: paymentData.email,
+    paymentMethod: 9,  // All payment methods
+    urlConfirmation: paymentData.urlConfirmation,
+    urlReturn: paymentData.urlReturn
+  };
+
+  // Sign parameters with HMAC-SHA256
+  params.s = this.sign(params);
+
+  console.log('📤 Parámetros finales:', params);
+
+  try {
+    console.log('🌐 POST to:', `${this.baseURL}/payment/create`);
+
+    const formData = new URLSearchParams();
+    Object.keys(params).forEach(key => {
+      formData.append(key, params[key]);
+    });
+
+    const response = await axios.post(`${this.baseURL}/payment/create`, formData, {
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
+    });
+
+    console.log('✅ Flow response SUCCESS:', response.data);
+    return response.data;
+  } catch (error) {
+    console.error('❌ Flow ERROR:', {
+      status: error.response?.status,
+      errorMessage: error.response?.data?.message,
+      fullError: error.response?.data
+    });
+    throw new Error(`Error creando pago Flow: ${error.response?.data?.message || error.message}`);
+  }
+}
+```
+
+### 4. HMAC Signature Generation
+
+All Flow API requests must be signed:
+
+```javascript
+// backend/services/flowService.js:22
+sign(params) {
+  // Remove null/undefined/empty values
+  const cleanParams = {};
+  Object.keys(params).forEach(key => {
+    if (params[key] !== undefined && params[key] !== null && params[key] !== '') {
+      cleanParams[key] = params[key];
+    }
+  });
+
+  // Sort keys alphabetically
+  const sortedKeys = Object.keys(cleanParams).sort();
+  
+  // Concatenate key+value pairs
+  const dataToSign = sortedKeys.map(key => `${key}${cleanParams[key]}`).join('');
+
+  console.log('🔐 String a firmar:', dataToSign);
+  console.log('🔐 Keys incluidas:', sortedKeys);
+
+  // Generate HMAC-SHA256 signature
+  return crypto.createHmac('sha256', this.secretKey).update(dataToSign).digest('hex');
+}
+```
+
+## Payment Confirmation Webhook
+
+Flow sends a webhook to confirm payment status:
+
+```javascript
+// backend/routes/payments.js:265
+router.post('/flow/confirmation', async (req, res) => {
+  const token = req.body.token;
+  console.log('📥 Webhook Flow recibido:', { token, timestamp: new Date().toISOString() });
+
+  try {
+    if (!token) {
+      console.error('❌ Token no recibido');
+      return res.status(400).send('Token required');
+    }
+
+    // Log webhook for audit trail
+    const webhookResult = await db.query(
+      `INSERT INTO flow_webhooks (
+        token, request_body, request_headers, ip_origen
+      ) VALUES ($1, $2, $3, $4)
+      RETURNING id`,
+      [
+        token,
+        JSON.stringify(req.body),
+        JSON.stringify(req.headers),
+        req.ip || req.connection.remoteAddress
+      ]
+    );
+
+    const webhookId = webhookResult.rows[0].id;
+
+    // Validate signature in production
+    if (process.env.FLOW_ENV === 'production' && !flowService.validateCallback(req.body)) {
+      console.error('❌ Firma inválida');
+      await db.query(
+        'UPDATE flow_webhooks SET processing_error = $1 WHERE id = $2',
+        ['Invalid signature', webhookId]
+      );
+      return res.status(400).send('Invalid signature');
+    }
+
+    // Get payment status from Flow
+    const payment = await flowService.getPaymentStatus(token);
+
+    console.log('💳 Estado del pago:', {
+      flowOrder: payment.flowOrder,
+      commerceOrder: payment.commerceOrder,
+      status: payment.status,
+      amount: payment.amount
+    });
+
+    // Map Flow status to internal status
+    const statusMap = {
+      1: 'pendiente',
+      2: 'pagado',
+      3: 'rechazado',
+      4: 'cancelado'
+    };
+
+    const nuevoEstado = statusMap[payment.status] || 'pendiente';
+
+    // Update order
+    const updateResult = await db.query(
+      `UPDATE pedidos 
+      SET 
+        flow_order = $1,
+        flow_status = $2,
+        estado = $3,
+        flow_payment_data = $4,
+        fecha_pago = CASE WHEN $5 = 'pagado' THEN NOW() ELSE fecha_pago END,
+        updated_at = NOW()
+      WHERE commerce_order = $6
+      RETURNING id, comprador_email, comprador_nombre, total`,
+      [
+        String(payment.flowOrder),
+        parseInt(payment.status),
+        nuevoEstado,
+        JSON.stringify(payment),
+        nuevoEstado,
+        String(payment.commerceOrder)
+      ]
+    );
+
+    if (updateResult.rows.length === 0) {
+      console.error('❌ Pedido no encontrado:', payment.commerceOrder);
+      return res.status(404).send('Order not found');
+    }
+
+    const pedido = updateResult.rows[0];
+
+    // Update stock if payment successful
+    if (payment.status === 2) {
+      console.log('✅ Pago confirmado - Descontando stock del Pedido #' + pedido.id);
+
+      // Get order items
+      const itemsResult = await db.query(
+        `SELECT producto_id, cantidad FROM pedido_items WHERE pedido_id = $1`,
+        [pedido.id]
+      );
+
+      // Deduct stock for each product
+      for (const item of itemsResult.rows) {
+        try {
+          const updateStock = await db.query(
+            `UPDATE productos 
+             SET stock = stock - $1, updated_at = NOW() 
+             WHERE id = $2 AND stock >= $3
+             RETURNING id, titulo, stock`,
+            [item.cantidad, item.producto_id, item.cantidad]
+          );
+
+          if (updateStock.rows.length === 0) {
+            console.warn(`⚠️ Stock insuficiente para producto ID ${item.producto_id}`);
+          } else {
+            console.log(`📦 Stock actualizado: "${updateStock.rows[0].titulo}" | Nuevo stock: ${updateStock.rows[0].stock}`);
+          }
+        } catch (stockError) {
+          console.error(`❌ Error descontando stock producto ${item.producto_id}:`, stockError);
+        }
+      }
+    }
+
+    // Mark webhook as processed
+    await db.query(
+      `UPDATE flow_webhooks 
+      SET processed = true, pedido_id = $1, flow_order = $2, flow_status = $3
+      WHERE id = $4`,
+      [pedido.id, payment.flowOrder, payment.status, webhookId]
+    );
+
+    // Log final status
+    if (payment.status === 2) {
+      console.log('✅ Pago confirmado - Pedido #', pedido.id);
+    } else if (payment.status === 3) {
+      console.log('❌ Pago rechazado - Pedido #', pedido.id);
+    } else if (payment.status === 4) {
+      console.log('🚫 Pago cancelado - Pedido #', pedido.id);
+    }
+
+    res.sendStatus(200);
+
+  } catch (error) {
+    console.error('❌ Error procesando webhook:', error);
+    res.sendStatus(500);
+  }
+});
+```
+
+## Return URL Handling
+
+After completing payment on Flow, users are redirected back:
+
+```javascript
+// backend/routes/payments.js:213
+router.get('/flow/return', async (req, res) => {
+  const token = req.query.token;
+  console.log('🔙 Usuario retornó de Flow (GET) con token:', token);
+
+  try {
+    const result = await db.query(
+      'SELECT id FROM pedidos WHERE flow_token = $1',
+      [token]
+    );
+
+    const pedidoId = result.rows.length > 0 ? result.rows[0].id : null;
+    const redirectUrl = pedidoId
+      ? `${process.env.FRONTEND_URL}/payment/return?token=${token}&pedidoId=${pedidoId}`
+      : `${process.env.FRONTEND_URL}/payment/return?token=${token}`;
+
+    res.redirect(redirectUrl);
+  } catch (error) {
+    console.error('❌ Error buscando pedido:', error);
+    res.redirect(`${process.env.FRONTEND_URL}/payment/return?token=${token}`);
+  }
+});
+```
+
+## Payment Status Check
+
+Query payment status from Flow API:
+
+```javascript
+// backend/services/flowService.js:87
+async getPaymentStatus(token) {
+  const params = {
+    apiKey: this.apiKey,
+    token
+  };
+
+  params.s = this.sign(params);
+
+  try {
+    const response = await axios.get(`${this.baseURL}/payment/getStatus`, {
+      params
+    });
+
+    return response.data;
+  } catch (error) {
+    throw new Error(`Error obteniendo estado Flow: ${error.response?.data?.message || error.message}`);
+  }
+}
+```
+
+## Order Status Endpoint
+
+Frontend can query order details:
+
+```javascript
+// backend/routes/payments.js:425
+router.get('/pedido/:pedidoId/status', async (req, res) => {
+  try {
+    const result = await db.query(
+      `SELECT 
+        p.*,
+        json_agg(
+          json_build_object(
+            'titulo', pi.producto_titulo,
+            'imagen', pi.producto_imagen,
+            'cantidad', pi.cantidad,
+            'precio_unitario', pi.precio_unitario,
+            'subtotal', pi.subtotal
+          )
+        ) as items
+      FROM pedidos p
+      LEFT JOIN pedido_items pi ON p.id = pi.pedido_id
+      WHERE p.id = $1
+      GROUP BY p.id`,
+      [req.params.pedidoId]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'Pedido no encontrado'
+      });
+    }
+
+    const pedido = result.rows[0];
+
+    res.json({
+      success: true,
+      pedido: {
+        id: pedido.id,
+        commerceOrder: pedido.commerce_order,
+        flowOrder: pedido.flow_order,
+        estado: pedido.estado,
+        total: pedido.total,
+        costoEnvio: pedido.costo_envio,
+        comprador: {
+          nombre: pedido.comprador_nombre,
+          email: pedido.comprador_email,
+          telefono: pedido.comprador_telefono
+        },
+        direccionEnvio: pedido.direccion_envio,
+        notas: pedido.notas,
+        items: pedido.items,
+        fechaCreacion: pedido.created_at,
+        fechaPago: pedido.fecha_pago
+      }
+    });
+  } catch (error) {
+    console.error('❌ Error obteniendo pedido:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Error al obtener el pedido'
+    });
+  }
+});
+```
+
+## Frontend: Checkout Form
+
+The checkout form includes comprehensive validation:
+
+<Tabs>
+  <Tab title="Contact Information">
+    ```jsx
+    // frontend/src/pages/Checkout.jsx:278
+    <div className="space-y-5">
+      <div className="space-y-2">
+        <label>Nombre completo <span className="text-rose-400">*</span></label>
+        <input
+          type="text"
+          value={nombre}
+          onChange={handleNombreChange}
+          placeholder="Juan Pérez González"
+          disabled={loading}
+        />
+        {errors.nombre && <p className="text-rose-400">{errors.nombre}</p>}
+      </div>
+
+      <div className="space-y-2">
+        <label>Correo electrónico <span className="text-rose-400">*</span></label>
+        <input
+          type="email"
+          value={email}
+          onChange={handleEmailChange}
+          placeholder="tu@email.com"
+          disabled={loading}
+        />
+        {errors.email && <p className="text-rose-400">{errors.email}</p>}
+      </div>
+
+      <div className="space-y-2">
+        <label>Teléfono <span className="text-rose-400">*</span></label>
+        <input
+          type="tel"
+          value={telefono}
+          onChange={handleTelefonoChange}
+          disabled={loading}
+        />
+        {errors.telefono && <p className="text-rose-400">{errors.telefono}</p>}
+      </div>
+    </div>
+    ```
+  </Tab>
+  
+  <Tab title="Shipping Address">
+    ```jsx
+    // frontend/src/pages/Checkout.jsx:357
+    <div className="space-y-5">
+      <div className="space-y-2">
+        <label>Dirección completa <span className="text-rose-400">*</span></label>
+        <textarea
+          value={direccion}
+          onChange={handleDireccionChange}
+          rows={3}
+          placeholder="Calle Example 123, Depto 4B, Comuna, Ciudad"
+          disabled={loading}
+        />
+        {errors.direccion && <p className="text-rose-400">{errors.direccion}</p>}
+      </div>
+
+      <div className="space-y-2">
+        <label>Notas adicionales (opcional)</label>
+        <textarea
+          value={notas}
+          onChange={(e) => setNotas(e.target.value)}
+          rows={3}
+          placeholder="Instrucciones especiales, color preferido, etc."
+          disabled={loading}
+        />
+      </div>
+    </div>
+    ```
+  </Tab>
+  
+  <Tab title="Order Summary">
+    ```jsx
+    // frontend/src/pages/Checkout.jsx:402
+    <div className="glass-panel rounded-2xl p-6">
+      <h2>Resumen de Compra</h2>
+      
+      {/* Product list */}
+      <div className="space-y-3">
+        {cart.map((item) => (
+          <div key={item.id} className="flex gap-3">
+            <div className="flex-1">
+              <h3>{item.titulo}</h3>
+              <p>{CLP.format(item.precio)} × {item.quantity}</p>
+            </div>
+            <div className="font-bold">
+              {CLP.format(item.precio * item.quantity)}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Totals */}
+      <div className="space-y-3">
+        <div className="flex justify-between">
+          <span>Subtotal</span>
+          <span>{CLP.format(cartTotal)}</span>
+        </div>
+        <div className="flex justify-between">
+          <span>Envío</span>
+          <span>{CLP.format(COSTO_ENVIO)}</span>
+        </div>
+      </div>
+
+      <div className="flex justify-between text-xl font-bold">
+        <span>Total</span>
+        <span>{CLP.format(totalConEnvio)}</span>
+      </div>
+
+      {/* Payment button */}
+      <button
+        onClick={handlePayment}
+        disabled={!canProceed() || loading}
+      >
+        {loading ? "Procesando..." : "Pagar con Flow"}
+      </button>
+    </div>
+    ```
+  </Tab>
+</Tabs>
+
+## Input Validation
+
+### Chilean Phone Format
+
+```javascript
+// frontend/src/pages/Checkout.jsx:92
+const handleTelefonoChange = (e) => {
+  let value = e.target.value;
+  if (!value.startsWith("+56")) {
+    value = "+56 " + value.replace(/^\+56/, '');
+  }
+  const prefix = "+56 ";
+  const rest = value.slice(prefix.length);
+  const cleanedRest = rest.replace(/\D/g, '');
+  
+  let formatted = prefix;
+  if (cleanedRest.length > 0) {
+    formatted += cleanedRest.charAt(0);
+    if (cleanedRest.length > 1) {
+      formatted += ' ' + cleanedRest.slice(1, 5);
+    }
+    if (cleanedRest.length > 5) {
+      formatted += ' ' + cleanedRest.slice(5, 9);
+    }
+  }
+  setTelefono(formatted);
+  
+  // Validate format: +569 XXXX XXXX
+  const numberRegex = /^\+569\d{8}$/;
+  if (!numberRegex.test(formatted.replace(/\s/g, ""))) {
+    setErrors(prev => ({ ...prev, telefono: "Ingresa un número chileno válido" }));
+  }
+};
+```
+
+### Email Validation
+
+```javascript
+// frontend/src/pages/Checkout.jsx:42
+const validateEmail = (value) => {
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!emailRegex.test(value.trim())) {
+    return "Ingresa un correo electrónico válido";
+  }
+  return "";
+};
+```
+
+### Name Validation
+
+```javascript
+// frontend/src/pages/Checkout.jsx:31
+const validateNombre = (value) => {
+  const nombreRegex = /^[A-Za-zÁÉÍÓÚáéíóúñÑ\s]+$/;
+  if (!nombreRegex.test(value.trim())) {
+    return "El nombre solo debe contener letras y espacios";
+  }
+  if (value.trim().split(" ").length < 2) {
+    return "Ingresa nombre y apellido";
+  }
+  return "";
+};
+```
+
+## Security Considerations
+
+<AccordionGroup>
+  <Accordion title="HMAC Signature Validation">
+    All Flow callbacks must be validated with HMAC-SHA256 signature:
+    
+    ```javascript
+    // backend/services/flowService.js:106
+    validateCallback(params) {
+      const { s: receivedSignature, ...dataToSign } = params;
+      
+      if (!receivedSignature) {
+        return false;
+      }
+
+      const expectedSignature = this.sign(dataToSign);
+      return receivedSignature === expectedSignature;
+    }
+    ```
+    
+    <Warning>
+      Always validate signatures in production. Sandbox mode can skip validation for testing.
+    </Warning>
+  </Accordion>
+  
+  <Accordion title="Transaction Integrity">
+    All order creation uses database transactions:
+    
+    ```javascript
+    await db.query('BEGIN');
+    try {
+      // Create order
+      // Validate stock
+      // Insert items
+      // Create payment
+      await db.query('COMMIT');
+    } catch (error) {
+      await db.query('ROLLBACK');
+      throw error;
+    }
+    ```
+  </Accordion>
+  
+  <Accordion title="Webhook Audit Trail">
+    All webhooks are logged for debugging and compliance:
+    
+    ```javascript
+    await db.query(
+      `INSERT INTO flow_webhooks (
+        token, request_body, request_headers, ip_origen
+      ) VALUES ($1, $2, $3, $4)`,
+      [token, JSON.stringify(req.body), JSON.stringify(req.headers), req.ip]
+    );
+    ```
+  </Accordion>
+  
+  <Accordion title="Stock Race Condition Prevention">
+    Stock updates use atomic operations with WHERE conditions:
+    
+    ```javascript
+    UPDATE productos 
+    SET stock = stock - $1
+    WHERE id = $2 AND stock >= $3
+    RETURNING id, stock
+    ```
+    
+    This prevents negative stock even with concurrent orders.
+  </Accordion>
+</AccordionGroup>
+
+## Error Handling
+
+### Backend Errors
+
+```javascript
+try {
+  // Payment creation logic
+} catch (error) {
+  console.error('❌ Error creando pago:', error);
+  
+  let message = 'Error al procesar el pago. Por favor intenta nuevamente.';
+  if (error.message?.includes('Flow')) {
+    message = 'Error al conectar con Flow. Verifica tu conexión.';
+  }
+  
+  res.status(500).json({
+    success: false,
+    message,
+    error: process.env.NODE_ENV === 'development' ? error.message : undefined
+  });
+}
+```
+
+### Frontend Error Display
+
+```jsx
+// frontend/src/pages/Checkout.jsx:199
+catch (error) {
+  let errorMessage = "No se pudo conectar con el sistema de pagos.";
+  
+  if (error.response?.status === 400) {
+    if (error.response?.data?.message?.includes("email")) {
+      errorMessage = "El correo electrónico no es válido.";
+    } else if (error.response?.data?.message?.includes("stock")) {
+      errorMessage = "Algunos productos ya no tienen stock disponible.";
+    } else {
+      errorMessage = error.response?.data?.message || "Datos incorrectos.";
+    }
+  } else if (error.response?.status === 500) {
+    errorMessage = "Error en el servidor. Por favor, intenta más tarde.";
+  }
+  
+  setErrors(prev => ({ ...prev, general: errorMessage }));
+  setLoading(false);
+}
+```
+
+## Testing
+
+### Sandbox Mode
+
+Flow provides a sandbox environment for testing:
+
+```bash
+# .env
+FLOW_ENV=sandbox
+FLOW_API_KEY=your_sandbox_api_key
+FLOW_SECRET_KEY=your_sandbox_secret_key
+```
+
+**Test Cards:**
+- Success: `4051885600446623` (any CVV, any future expiry)
+- Decline: `5186059559590568`
+
+### Webhook Testing
+
+Use ngrok or similar tools to expose local backend:
+
+```bash
+ngrok http 3000
+
+# Update .env with ngrok URL
+BACKEND_URL=https://your-ngrok-url.ngrok.io
+```
+
+## Related Documentation
+
+<CardGroup cols={3}>
+  <Card title="Shopping Cart" icon="cart-shopping" href="/features/shopping-cart">
+    Cart system integration
+  </Card>
+  
+  <Card title="User Accounts" icon="user" href="/features/user-accounts">
+    Customer information handling
+  </Card>
+  
+  <Card title="Admin Panel" icon="gauge" href="/features/admin-panel">
+    Order management
+  </Card>
+</CardGroup>

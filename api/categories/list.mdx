@@ -1,0 +1,61 @@
+---
+title: "List Categories"
+api: "GET /api/categorias"
+description: "Get all available categories"
+---
+
+Returns a list of all product categories ordered alphabetically by name.
+
+## Response
+
+<ResponseField name="array" type="object[]">
+  Array of category objects
+
+  <Expandable title="Category object">
+    <ResponseField name="id" type="integer">
+      Unique category identifier
+    </ResponseField>
+
+    <ResponseField name="nombre" type="string">
+      Category name
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseExample>
+```json
+[
+  {
+    "id": 1,
+    "nombre": "Accesorios"
+  },
+  {
+    "id": 2,
+    "nombre": "Bisutería"
+  },
+  {
+    "id": 3,
+    "nombre": "Ropa"
+  }
+]
+```
+</ResponseExample>
+
+## Error Responses
+
+<ResponseField name="error" type="string">
+  Error message
+</ResponseField>
+
+<ResponseField name="message" type="string">
+  Detailed error description
+</ResponseField>
+
+<ResponseExample>
+```json 500
+{
+  "error": "Error al obtener categorías",
+  "message": "Connection timeout"
+}
+```
+</ResponseExample>

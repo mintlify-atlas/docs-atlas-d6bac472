@@ -1,0 +1,168 @@
+---
+title: 'Product Reviews'
+description: 'Create and view product reviews and ratings'
+---
+
+## Create Review
+
+<ParamField path="/reviews" type="POST">
+  Creates a new review/rating for a product. Automatically updates the product's average rating and total review count.
+</ParamField>
+
+### Body Parameters
+
+<ParamField body="producto_id" type="integer" required>
+  The ID of the product being reviewed
+</ParamField>
+
+<ParamField body="usuario_id" type="integer">
+  The ID of the user creating the review (optional, can be null for anonymous reviews)
+</ParamField>
+
+<ParamField body="calificacion" type="integer" required>
+  Star rating from 1 to 5
+</ParamField>
+
+<ParamField body="comentario" type="string">
+  Review text/comment (optional)
+</ParamField>
+
+### Example Request
+
+```bash cURL
+curl -X POST https://api.blackmichi.com/reviews \
+  -H "Content-Type: application/json" \
+  -d '{
+    "producto_id": 42,
+    "usuario_id": 18,
+    "calificacion": 5,
+    "comentario": "Excelente producto, muy buena calidad y el envío fue rápido."
+  }'
+```
+
+### Example Response
+
+```json 201 - Created
+{
+  "id": 89,
+  "producto_id": 42,
+  "calificacion": 5,
+  "comentario": "Excelente producto, muy buena calidad y el envío fue rápido."
+}
+```
+
+### Error Responses
+
+```json 400 - Invalid Data
+{
+  "error": "Datos inválidos"
+}
+```
+
+### Rating Update Logic
+
+After creating a review, the system automatically updates the product's aggregate ratings:
+
+```sql
+UPDATE productos p
+SET 
+  total_valoraciones = (SELECT COUNT(*) FROM valoraciones WHERE producto_id = p.id),
+  promedio_calificacion = (SELECT AVG(calificacion) FROM valoraciones WHERE producto_id = p.id)
+WHERE p.id = $1
+```
+
+---
+
+## Get Product Reviews
+
+<ParamField path="/reviews/producto/:productId" type="GET">
+  Retrieves all reviews for a specific product, ordered by most recent first.
+</ParamField>
+
+### Path Parameters
+
+<ParamField path="productId" type="integer" required>
+  The product ID to get reviews for
+</ParamField>
+
+### Response Fields
+
+<ResponseField name="id" type="integer">
+  Review ID
+</ResponseField>
+
+<ResponseField name="calificacion" type="integer">
+  Star rating (1-5)
+</ResponseField>
+
+<ResponseField name="comentario" type="string">
+  Review text/comment
+</ResponseField>
+
+<ResponseField name="created_at" type="timestamp">
+  Review creation timestamp
+</ResponseField>
+
+<ResponseField name="usuario_nombre" type="string">
+  Name of the user who wrote the review (null for anonymous)
+</ResponseField>
+
+<ResponseField name="usuario_email" type="string">
+  Email of the user who wrote the review (null for anonymous)
+</ResponseField>
+
+### Example Request
+
+```bash cURL
+curl -X GET https://api.blackmichi.com/reviews/producto/42
+```
+
+### Example Response
+
+```json
+[
+  {
+    "id": 89,
+    "calificacion": 5,
+    "comentario": "Excelente producto, muy buena calidad y el envío fue rápido.",
+    "created_at": "2024-03-12T10:30:00Z",
+    "usuario_nombre": "María González",
+    "usuario_email": "maria@example.com"
+  },
+  {
+    "id": 67,
+    "calificacion": 4,
+    "comentario": "Muy bonito, aunque el color es un poco diferente a la foto.",
+    "created_at": "2024-03-08T15:45:00Z",
+    "usuario_nombre": "Ana Martínez",
+    "usuario_email": "ana@example.com"
+  },
+  {
+    "id": 45,
+    "calificacion": 5,
+    "comentario": "Me encantó! Lo recomiendo totalmente.",
+    "created_at": "2024-03-05T09:20:00Z",
+    "usuario_nombre": null,
+    "usuario_email": null
+  }
+]
+```
+
+### Error Responses
+
+```json 500 - Server Error
+{
+  "error": "Error al cargar reseñas"
+}
+```
+
+## Implementation Details
+
+The reviews system:
+- Stores reviews in the `valoraciones` table
+- Uses LEFT JOIN with `usuarios` table to include user information
+- Allows anonymous reviews (usuario_id can be NULL)
+- Validates rating range (1-5) on submission
+- Automatically updates product aggregate statistics
+
+See `reviews.js:7` for GET implementation and `reviews.js:27` for POST implementation.

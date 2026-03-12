@@ -1,0 +1,513 @@
+---
+title: 'Docker Deployment'
+description: 'Deploy Black Michi Estudio e-commerce platform using Docker and docker-compose'
+icon: 'docker'
+---
+
+## Overview
+
+The Black Michi Estudio platform uses Docker for containerized deployment with a multi-service architecture including frontend, backend, PostgreSQL database, and nginx reverse proxy.
+
+## Architecture
+
+The docker-compose configuration orchestrates four services:
+
+- **Frontend**: React + Vite application served via nginx
+- **Backend**: Node.js Express API server
+- **Database**: PostgreSQL 16 with persistent storage
+- **Nginx**: Reverse proxy for routing traffic
+
+## Prerequisites
+
+<Warning>
+  Ensure you have Docker Engine 20.10+ and docker-compose 2.0+ installed on your system.
+</Warning>
+
+```bash
+# Verify installations
+docker --version
+docker-compose --version
+```
+
+## Quick Start
+
+<Steps>
+  <Step title="Clone the repository">
+    ```bash
+    git clone <repository-url>
+    cd blackmichiestudio
+    ```
+  </Step>
+
+  <Step title="Configure environment variables">
+    Update the environment variables in `docker-compose.yml` for the backend service:
+
+    ```yaml
+    environment:
+      - DB_HOST=db
+      - DB_PORT=5432
+      - DB_NAME=blackmichiestudio
+      - DB_USER=postgres
+      - DB_PASSWORD=your_secure_password  # Change this!
+      - JWT_SECRET=your_jwt_secret        # Add this
+      - NODE_ENV=production               # Uncomment this
+    ```
+
+    <Warning>
+      Never use default passwords in production. Update `DB_PASSWORD` in both the `backend` and `db` services.
+    </Warning>
+  </Step>
+
+  <Step title="Build and start services">
+    ```bash
+    docker-compose up -d --build
+    ```
+
+    This command will:
+    - Build Docker images for frontend and backend
+    - Pull PostgreSQL 16 Alpine image
+    - Create a dedicated network (`app-net`)
+    - Start all services in detached mode
+  </Step>
+
+  <Step title="Verify deployment">
+    Check that all services are running:
+
+    ```bash
+    docker-compose ps
+    ```
+
+    Test the backend health endpoint:
+
+    ```bash
+    curl http://localhost/api/health
+    ```
+
+    Expected response:
+    ```json
+    {
+      "status": "healthy",
+      "timestamp": "2026-03-12T10:00:00.000Z",
+      "uptime": 123.456,
+      "memory": {...}
+    }
+    ```
+  </Step>
+</Steps>
+
+## Docker Compose Configuration
+
+### Complete docker-compose.yml
+
+```yaml docker-compose.yml
+version: "3.9"
+
+services:
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    expose:
+      - "80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+    networks:
+      - app-net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      - DB_HOST=db
+      - DB_PORT=5432
+      - DB_NAME=blackmichiestudio
+      - DB_USER=postgres
+      - DB_PASSWORD=hola123
+      - NODE_ENV=production
+    expose:
+      - "3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - app-net
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: blackmichiestudio
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: hola123
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d blackmichiestudio"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+    networks:
+      - app-net
+
+  nginx:
+    image: nginx:stable-alpine
+    depends_on:
+      - frontend
+      - backend
+    ports:
+      - "80:80"
+      # - "443:443"  # Uncomment for HTTPS
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    restart: unless-stopped
+    networks:
+      - app-net
+
+networks:
+  app-net:
+    driver: bridge
+
+volumes:
+  pgdata:
+```
+
+### Service Details
+
+<AccordionGroup>
+  <Accordion title="Frontend Service">
+    **Build Context**: `./frontend`
+
+    **Dockerfile** (multi-stage build):
+    ```dockerfile
+    FROM node:20-alpine AS build
+    WORKDIR /app
+    COPY package*.json ./
+    RUN npm ci
+    COPY . .
+    RUN npm run build
+
+    FROM nginx:stable-alpine AS runtime
+    COPY nginx.conf /etc/nginx/conf.d/default.conf
+    COPY --from=build /app/dist /usr/share/nginx/html
+    EXPOSE 80
+    CMD ["nginx", "-g", "daemon off;"]
+    ```
+
+    **Features**:
+    - Multi-stage build for optimized image size
+    - Vite production build
+    - Nginx for static file serving
+    - Exposes port 80 (internal only)
+  </Accordion>
+
+  <Accordion title="Backend Service">
+    **Build Context**: `./backend`
+
+    **Dockerfile** (multi-stage build):
+    ```dockerfile
+    FROM node:20-alpine AS builder
+    RUN apk add --no-cache python3 make g++
+    WORKDIR /app
+    COPY package*.json ./
+    RUN npm ci --omit=dev
+
+    FROM node:20-alpine
+    WORKDIR /app
+    RUN apk add --no-cache vips-dev
+    COPY --from=builder /app/node_modules ./node_modules
+    COPY . .
+    EXPOSE 10000
+    CMD ["node", "index.js"]
+    ```
+
+    **Features**:
+    - Native module compilation support (Sharp for image processing)
+    - Production dependencies only
+    - Waits for database health check before starting
+    - Exposes port 3000 (internal only)
+  </Accordion>
+
+  <Accordion title="Database Service">
+    **Image**: `postgres:16-alpine`
+
+    **Features**:
+    - PostgreSQL 16 with Alpine Linux (minimal footprint)
+    - Health check with 10 retries
+    - Persistent volume (`pgdata`) for data storage
+    - Database initialization on first run
+
+    **Optional Init Scripts**:
+    To run SQL scripts on first startup, uncomment in docker-compose.yml:
+    ```yaml
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    ```
+
+    Place `.sql` or `.sh` files in `./db/init/` directory.
+  </Accordion>
+
+  <Accordion title="Nginx Service">
+    **Image**: `nginx:stable-alpine`
+
+    **Configuration** (`nginx/nginx.conf`):
+    ```nginx
+    events {}
+
+    http {
+      upstream frontend_upstream {
+        server frontend:80;
+      }
+
+      upstream backend_upstream {
+        server backend:3000;
+      }
+
+      server {
+        listen 80;
+
+        # Frontend (SPA)
+        location / {
+          proxy_pass http://frontend_upstream;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_buffering on;
+          proxy_buffers 8 32k;
+          proxy_busy_buffers_size 64k;
+        }
+
+        # Backend API
+        location /api/ {
+          proxy_pass http://backend_upstream;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_read_timeout 60s;
+        }
+      }
+    }
+    ```
+
+    **Features**:
+    - Reverse proxy routing
+    - `/api/*` routes to backend
+    - All other routes to frontend
+    - Optimized buffering for performance
+  </Accordion>
+</AccordionGroup>
+
+## Management Commands
+
+### Start Services
+
+```bash
+# Start all services
+docker-compose up -d
+
+# Start specific service
+docker-compose up -d backend
+
+# View logs while starting
+docker-compose up
+```
+
+### Stop Services
+
+```bash
+# Stop all services
+docker-compose down
+
+# Stop and remove volumes (deletes database data)
+docker-compose down -v
+```
+
+### View Logs
+
+```bash
+# All services
+docker-compose logs -f
+
+# Specific service
+docker-compose logs -f backend
+
+# Last 100 lines
+docker-compose logs --tail=100 backend
+```
+
+### Rebuild Services
+
+```bash
+# Rebuild all images
+docker-compose build
+
+# Rebuild and restart
+docker-compose up -d --build
+
+# Rebuild specific service
+docker-compose build backend
+```
+
+### Database Operations
+
+```bash
+# Access PostgreSQL shell
+docker-compose exec db psql -U postgres -d blackmichiestudio
+
+# Run SQL file
+docker-compose exec -T db psql -U postgres -d blackmichiestudio < backup.sql
+
+# Create backup
+docker-compose exec -T db pg_dump -U postgres blackmichiestudio > backup.sql
+
+# Restore backup
+docker-compose exec -T db psql -U postgres -d blackmichiestudio < backup.sql
+```
+
+## Production Considerations
+
+<CardGroup cols={2}>
+  <Card title="Security" icon="shield-halved">
+    - Change all default passwords
+    - Use strong JWT secrets
+    - Enable HTTPS (uncomment port 443)
+    - Configure SSL certificates
+    - Use Docker secrets for sensitive data
+  </Card>
+
+  <Card title="Performance" icon="gauge-high">
+    - Set resource limits in docker-compose
+    - Configure PostgreSQL connection pooling
+    - Enable nginx caching
+    - Use CDN for static assets
+    - Monitor container resource usage
+  </Card>
+
+  <Card title="Persistence" icon="database">
+    - Regular database backups
+    - Volume backups for uploads
+    - Test restore procedures
+    - Consider using managed database
+    - Implement backup rotation
+  </Card>
+
+  <Card title="Monitoring" icon="chart-line">
+    - Container health checks
+    - Application logs aggregation
+    - Resource usage monitoring
+    - Error tracking (e.g., Sentry)
+    - Uptime monitoring
+  </Card>
+</CardGroup>
+
+### Resource Limits
+
+Add resource constraints to prevent container resource exhaustion:
+
+```yaml
+backend:
+  # ... other config
+  deploy:
+    resources:
+      limits:
+        cpus: '1.0'
+        memory: 1G
+      reservations:
+        cpus: '0.5'
+        memory: 512M
+```
+
+### HTTPS Configuration
+
+<Steps>
+  <Step title="Generate SSL certificates">
+    Using Let's Encrypt with Certbot:
+    ```bash
+    certbot certonly --standalone -d yourdomain.com
+    ```
+  </Step>
+
+  <Step title="Update nginx configuration">
+    Add SSL configuration to `nginx/nginx.conf`:
+    ```nginx
+    server {
+      listen 443 ssl http2;
+      ssl_certificate /etc/nginx/ssl/fullchain.pem;
+      ssl_certificate_key /etc/nginx/ssl/privkey.pem;
+      # ... rest of config
+    }
+    ```
+  </Step>
+
+  <Step title="Mount certificates">
+    Update docker-compose.yml nginx volumes:
+    ```yaml
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - /etc/letsencrypt/live/yourdomain.com:/etc/nginx/ssl:ro
+    ```
+  </Step>
+
+  <Step title="Expose port 443">
+    Uncomment in docker-compose.yml:
+    ```yaml
+    ports:
+      - "80:80"
+      - "443:443"
+    ```
+  </Step>
+</Steps>
+
+## Troubleshooting
+
+### Backend can't connect to database
+
+**Symptoms**: Backend logs show database connection errors
+
+**Solutions**:
+1. Verify database is healthy: `docker-compose ps`
+2. Check database logs: `docker-compose logs db`
+3. Ensure `DB_HOST=db` (service name)
+4. Verify all services are on same network
+
+### Frontend shows API errors
+
+**Symptoms**: CORS errors or API connection failures in browser console
+
+**Solutions**:
+1. Verify nginx is routing correctly
+2. Check backend is running: `docker-compose logs backend`
+3. Test backend directly: `curl http://localhost/api/health`
+4. Verify nginx configuration is loaded correctly
+
+### Container keeps restarting
+
+**Symptoms**: Service status shows "Restarting"
+
+**Solutions**:
+1. Check logs: `docker-compose logs <service>`
+2. Verify environment variables are set correctly
+3. Check for port conflicts on host
+4. Inspect container: `docker inspect <container_id>`
+
+### Database data lost after restart
+
+**Symptoms**: Database is empty after `docker-compose down`
+
+**Solutions**:
+1. Don't use `docker-compose down -v` (removes volumes)
+2. Verify volume exists: `docker volume ls`
+3. Check volume mount: `docker volume inspect blackmichiestudio_pgdata`
+4. Create regular backups
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Environment Variables" icon="gear" href="/deployment/environment-variables">
+    Configure all required environment variables for production
+  </Card>
+  <Card title="Render Deployment" icon="cloud" href="/deployment/render">
+    Deploy to Render cloud platform
+  </Card>
+</CardGroup>

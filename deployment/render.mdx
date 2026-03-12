@@ -1,0 +1,546 @@
+---
+title: 'Render Deployment'
+description: 'Deploy Black Michi Estudio to Render cloud platform'
+icon: 'cloud'
+---
+
+## Overview
+
+Render provides a modern cloud platform for deploying web applications with automatic HTTPS, continuous deployment, and managed PostgreSQL databases.
+
+<Note>
+  This guide covers deploying both frontend and backend services to Render with a managed PostgreSQL database.
+</Note>
+
+## Architecture on Render
+
+The platform consists of three main components:
+
+- **Backend Web Service**: Node.js Express API
+- **Frontend Web Service**: React + Vite static site
+- **PostgreSQL Database**: Managed database instance
+
+## Prerequisites
+
+- Render account (free tier available)
+- GitHub/GitLab repository with your code
+- Database credentials (or create new managed database)
+
+## Deployment Steps
+
+### Step 1: Create PostgreSQL Database
+
+<Steps>
+  <Step title="Navigate to Databases">
+    In Render Dashboard:
+    1. Click **New +**
+    2. Select **PostgreSQL**
+  </Step>
+
+  <Step title="Configure database">
+    - **Name**: `blackmichiestudio-db`
+    - **Database**: `blackmichiestudio`
+    - **User**: `postgres` (or custom)
+    - **Region**: Choose closest to your users
+    - **Plan**: Free or paid tier
+  </Step>
+
+  <Step title="Note connection details">
+    After creation, save these values:
+    - **Internal Database URL**: For backend connection
+    - **External Database URL**: For remote administration
+    - **Host**, **Database**, **User**, **Password**, **Port**
+  </Step>
+</Steps>
+
+### Step 2: Deploy Backend Service
+
+<Steps>
+  <Step title="Create Web Service">
+    1. Click **New +** → **Web Service**
+    2. Connect your Git repository
+    3. Select the repository branch (e.g., `main`)
+  </Step>
+
+  <Step title="Configure service">
+    ```yaml
+    Name: blackmichi-backend
+    Root Directory: backend
+    Environment: Node
+    Region: Oregon (US West) # or closest to database
+    Branch: main
+    Build Command: npm install
+    Start Command: node index.js
+    ```
+
+    <Warning>
+      Ensure **Root Directory** is set to `backend` if your backend code is in a subdirectory.
+    </Warning>
+  </Step>
+
+  <Step title="Set environment variables">
+    Go to **Environment** tab and add:
+
+    <CodeGroup>
+    ```bash Database Connection (Recommended)
+    DATABASE_URL=postgresql://user:password@host:5432/database
+    ```
+
+    ```bash Individual Variables (Alternative)
+    DB_HOST=dpg-xxx.oregon-postgres.render.com
+    DB_PORT=5432
+    DB_NAME=blackmichiestudio
+    DB_USER=postgres
+    DB_PASSWORD=your_password_from_render
+    ```
+
+    ```bash Required Variables
+    NODE_ENV=production
+    PORT=3000
+    JWT_SECRET=your_secure_random_string_here
+    ```
+
+    ```bash Frontend CORS
+    FRONTEND_URL=https://your-frontend.onrender.com
+    ```
+
+    ```bash Optional - Payment Integration
+    FLOW_API_KEY=your_flow_api_key
+    FLOW_SECRET_KEY=your_flow_secret
+    FLOW_ENV=production
+    BACKEND_URL=https://blackmichi-backend.onrender.com
+    ```
+
+    ```bash Optional - Google OAuth
+    GOOGLE_CLIENT_ID=your_client_id.apps.googleusercontent.com
+    GOOGLE_CLIENT_SECRET=your_client_secret
+    ```
+
+    ```bash Optional - Supabase Storage
+    SUPABASE_URL=https://your-project.supabase.co
+    SUPABASE_SERVICE_KEY=your_service_role_key
+    SUPABASE_ANON_KEY=your_anon_key
+    SUPABASE_BUCKET=BlackMichiEstudio
+    ```
+
+    ```bash Optional - Keep-Alive
+    RENDER_EXTERNAL_URL=https://blackmichi-backend.onrender.com
+    RENDER=true
+    ```
+    </CodeGroup>
+
+    <Tip>
+      Use the **Internal Database URL** from Step 1 for `DATABASE_URL`. Render automatically handles SSL connections.
+    </Tip>
+  </Step>
+
+  <Step title="Configure health check">
+    In **Settings** tab:
+    - **Health Check Path**: `/health`
+    - **Health Check Grace Period**: 60 seconds
+
+    The backend includes a health endpoint at `backend/index.js:165`:
+    ```javascript
+    app.get("/health", (req, res) => {
+      res.status(200).json({
+        status: "healthy",
+        timestamp: new Date().toISOString(),
+        uptime: process.uptime(),
+        memory: process.memoryUsage()
+      });
+    });
+    ```
+  </Step>
+
+  <Step title="Deploy backend">
+    Click **Create Web Service** and wait for deployment to complete.
+
+    Monitor logs for successful startup:
+    ```
+    ✅ Conectado a PostgreSQL
+    🚀 Servidor corriendo en puerto: 3000
+    ```
+  </Step>
+</Steps>
+
+### Step 3: Deploy Frontend Service
+
+<Steps>
+  <Step title="Create Web Service">
+    1. Click **New +** → **Web Service**
+    2. Connect your Git repository
+    3. Select the repository branch
+  </Step>
+
+  <Step title="Configure service">
+    ```yaml
+    Name: blackmichi-frontend
+    Root Directory: frontend
+    Environment: Node
+    Region: Same as backend
+    Branch: main
+    Build Command: npm install && npm run build
+    Start Command: npm run preview
+    ```
+
+    <Info>
+      Alternatively, use a static site host:
+      ```bash
+      Build Command: npm install && npm run build
+      Start Command: npm install -g serve && serve -s dist -l 3000
+      ```
+    </Info>
+  </Step>
+
+  <Step title="Set environment variables">
+    Go to **Environment** tab:
+
+    ```bash
+    VITE_API_BASE_URL=https://blackmichi-backend.onrender.com
+    ```
+
+    <Warning>
+      Replace with your actual backend URL from Step 2. Do not include `/api` suffix.
+    </Warning>
+  </Step>
+
+  <Step title="Deploy frontend">
+    Click **Create Web Service** and wait for deployment.
+
+    The build process:
+    1. Installs dependencies
+    2. Injects `VITE_API_BASE_URL` at build time
+    3. Creates optimized production build
+    4. Serves static files
+  </Step>
+</Steps>
+
+### Step 4: Verify Deployment
+
+<Steps>
+  <Step title="Test backend health">
+    ```bash
+    curl https://blackmichi-backend.onrender.com/health
+    ```
+
+    Expected response:
+    ```json
+    {
+      "status": "healthy",
+      "timestamp": "2026-03-12T10:00:00.000Z",
+      "uptime": 123.456,
+      "memory": {
+        "rss": 52428800,
+        "heapTotal": 18874368,
+        "heapUsed": 12345678,
+        "external": 1234567
+      }
+    }
+    ```
+  </Step>
+
+  <Step title="Test database connection">
+    ```bash
+    curl https://blackmichi-backend.onrender.com/test-db
+    ```
+
+    Should show successful PostgreSQL connection.
+  </Step>
+
+  <Step title="Check frontend">
+    Open your frontend URL in a browser and:
+    1. Open Developer Console (F12)
+    2. Check for API configuration logs:
+       ```
+       🔍 VITE_API_BASE_URL: https://blackmichi-backend.onrender.com
+       🔍 Final API URL: https://blackmichi-backend.onrender.com/api
+       ```
+    3. Verify no CORS errors
+    4. Test basic functionality (load products, etc.)
+  </Step>
+
+  <Step title="Update FRONTEND_URL (if needed)">
+    Go back to backend service environment variables and update:
+    ```bash
+    FRONTEND_URL=https://blackmichi-frontend.onrender.com
+    ```
+    (Use your actual frontend URL)
+  </Step>
+</Steps>
+
+## Configuration Details
+
+### CORS Configuration
+
+The backend (`backend/index.js:61-83`) is configured to allow all origins:
+
+```javascript
+app.use((req, res, next) => {
+  const origin = req.headers.origin || '*';
+  res.setHeader('Access-Control-Allow-Origin', origin);
+  res.setHeader('Access-Control-Allow-Credentials', 'true');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS, HEAD');
+  res.setHeader('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
+  
+  if (req.method === 'OPTIONS') {
+    return res.sendStatus(200);
+  }
+  next();
+});
+```
+
+<Note>
+  The backend accepts requests from any origin. For stricter security, configure `FRONTEND_URL` and modify CORS middleware.
+</Note>
+
+### Keep-Alive Service
+
+Render free tier services sleep after 15 minutes of inactivity. The backend includes a keep-alive mechanism (`backend/lib/keepAlive.js`):
+
+```javascript
+const RENDER_URL = process.env.RENDER_EXTERNAL_URL || 'https://blackmichiestudiopreprod.onrender.com';
+
+// Pings itself every 10 minutes to prevent sleep
+if (process.env.NODE_ENV === 'production' || process.env.RENDER) {
+  keepAlive.start();
+}
+```
+
+Set `RENDER_EXTERNAL_URL` to your backend URL to enable this feature.
+
+### Performance Optimizations
+
+The backend includes several optimizations:
+
+**Compression** (`backend/index.js:86-90`):
+```javascript
+const compression = require('compression');
+app.use(compression({
+  level: 6,
+  threshold: 1024
+}));
+```
+
+**Caching Headers** (`backend/index.js:93-107`):
+- Images cached for 30 days
+- Hashed assets cached for 1 year
+- API responses cached for 5 minutes
+
+## Render-Specific Features
+
+### Auto-Deploy
+
+Render automatically deploys when you push to your connected branch:
+
+1. Push code to GitHub/GitLab
+2. Render detects changes
+3. Builds and deploys automatically
+4. Zero-downtime deployment
+
+### Custom Domains
+
+<Steps>
+  <Step title="Add custom domain">
+    In service **Settings** → **Custom Domains**:
+    - Click **Add Custom Domain**
+    - Enter your domain (e.g., `api.blackmichi.com`)
+  </Step>
+
+  <Step title="Configure DNS">
+    Add CNAME record to your DNS provider:
+    ```
+    Type: CNAME
+    Name: api (or www)
+    Value: your-service.onrender.com
+    ```
+  </Step>
+
+  <Step title="Update environment variables">
+    Update URLs in environment variables:
+    ```bash
+    FRONTEND_URL=https://blackmichi.com
+    BACKEND_URL=https://api.blackmichi.com
+    ```
+  </Step>
+</Steps>
+
+### Environment Groups
+
+Share environment variables across services:
+
+1. Go to **Dashboard** → **Environment Groups**
+2. Create group (e.g., `shared-secrets`)
+3. Add variables: `JWT_SECRET`, `GOOGLE_CLIENT_ID`, etc.
+4. Link to both frontend and backend services
+
+### Managed Redis
+
+For session storage or caching:
+
+1. Create Redis instance in Render
+2. Add `REDIS_URL` to backend environment
+3. Install `redis` package: `npm install redis`
+4. Configure in backend code
+
+## Troubleshooting
+
+### CORS Errors
+
+**Symptoms**: Browser console shows "Not allowed by CORS"
+
+**Solutions**:
+1. Verify `FRONTEND_URL` is set in backend environment
+2. Ensure `VITE_API_BASE_URL` is correct in frontend
+3. Check backend logs for CORS middleware execution
+4. Restart both services
+
+```bash
+# Check in browser console
+console.log(import.meta.env.VITE_API_BASE_URL);
+```
+
+### Service Won't Start
+
+**Symptoms**: Build succeeds but service shows as "Deploy failed"
+
+**Solutions**:
+1. Check logs in Render Dashboard
+2. Verify `Start Command` is correct
+3. Ensure `PORT` is not hardcoded (use `process.env.PORT`)
+4. Check for missing required environment variables
+
+**Backend start command must be** (`backend/index.js:47`):
+```javascript
+const PORT = process.env.PORT || 3000;
+```
+
+### Database Connection Failures
+
+**Symptoms**: Backend logs show "Error de base de datos"
+
+**Solutions**:
+1. Verify `DATABASE_URL` is correctly copied from database dashboard
+2. Check database is in same region as backend (reduces latency)
+3. Test connection using `/test-db` endpoint
+4. Ensure database is not suspended (check dashboard)
+
+### Slow Initial Requests
+
+**Symptoms**: First request after inactivity takes 30+ seconds
+
+**Explanation**: Free tier services sleep after 15 minutes of inactivity
+
+**Solutions**:
+1. Upgrade to paid tier (starts at $7/month)
+2. Use keep-alive service (already implemented)
+3. Implement frontend loading state for first request
+4. Consider alternative platforms for production
+
+### Build Failures
+
+**Symptoms**: "Build failed" in deployment logs
+
+**Common causes**:
+1. **Missing dependencies**: Check `package.json`
+2. **Wrong Node version**: Add `.nvmrc` or `.node-version` file
+3. **Build command incorrect**: Verify in service settings
+4. **Out of memory**: Upgrade plan or optimize build
+
+**Check logs**:
+```bash
+# Look for specific error messages
+# Common errors:
+# - "Cannot find module 'xxx'"
+# - "JavaScript heap out of memory"
+# - "Command failed with exit code 1"
+```
+
+## Production URLs
+
+After deployment, your production URLs will be:
+
+<ParamField path="Backend" type="string">
+  `https://blackmichi-backend.onrender.com`
+  
+  API endpoints:
+  - `/health` - Health check
+  - `/test-db` - Database connection test
+  - `/api/productos` - Products API
+  - `/api/auth` - Authentication
+</ParamField>
+
+<ParamField path="Frontend" type="string">
+  `https://blackmichi-frontend.onrender.com`
+  
+  User-facing e-commerce site
+</ParamField>
+
+## Monitoring & Logs
+
+### View Logs
+
+In Render Dashboard:
+1. Navigate to your service
+2. Click **Logs** tab
+3. Use filters:
+   - **Error**: Show only errors
+   - **Warning**: Show warnings and errors
+   - **Info**: Show all logs
+
+### Set Up Alerts
+
+1. Go to service **Settings**
+2. **Notifications** section
+3. Configure:
+   - Deploy notifications
+   - Service health alerts
+   - Error rate alerts
+
+### Metrics
+
+Render provides metrics for:
+- CPU usage
+- Memory usage
+- Request rate
+- Response time
+- Error rate
+
+Access in **Metrics** tab of your service.
+
+## Cost Optimization
+
+<CardGroup cols={2}>
+  <Card title="Free Tier Limits" icon="gift">
+    - 750 hours/month per service
+    - Services sleep after 15 min inactivity
+    - 100 GB bandwidth/month
+    - Free PostgreSQL with 1 GB storage
+  </Card>
+
+  <Card title="Paid Plans" icon="dollar-sign">
+    - Starter: $7/month (no sleep)
+    - Standard: $25/month (autoscaling)
+    - Pro: $85/month (advanced features)
+    - Database: From $7/month (10 GB)
+  </Card>
+</CardGroup>
+
+**Recommendations**:
+- Use free tier for development/staging
+- Upgrade backend to paid for production (prevents sleep)
+- Frontend can stay on free tier (static site, no sleep)
+- Use managed database for production data
+
+## Next Steps
+
+<CardGroup cols={3}>
+  <Card title="Environment Variables" icon="gear" href="/deployment/environment-variables">
+    Complete environment variables reference
+  </Card>
+  <Card title="Docker Deployment" icon="docker" href="/deployment/docker">
+    Alternative deployment with Docker
+  </Card>
+  <Card title="API Reference" icon="code" href="/api/auth/overview">
+    Backend API documentation
+  </Card>
+</CardGroup>

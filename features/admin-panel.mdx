@@ -1,0 +1,1050 @@
+---
+title: 'Admin Dashboard'
+description: 'Complete admin panel for managing products, orders, users, and viewing analytics'
+icon: 'gauge-high'
+---
+
+## Overview
+
+The admin panel provides a comprehensive interface for managing all aspects of the Black Michi Estudio e-commerce platform. Access is restricted to users with the `admin` role.
+
+<Info>
+  The admin panel is a separate React application located in `frontend/src/admin/` with its own routing and components.
+</Info>
+
+## Architecture
+
+The admin panel follows a modular structure:
+
+```
+frontend/src/admin/
+├── components/         # Reusable admin components
+│   ├── AddProductForm.jsx
+│   ├── AdminTable.jsx
+│   ├── ProductTable.jsx
+│   └── StatusBadge.jsx
+├── hooks/              # Custom hooks for data fetching
+│   ├── useAdminStats.js
+│   ├── useOrders.js
+│   ├── useProducts.js
+│   └── useUsers.js
+├── layout/             # Layout components
+│   ├── AdminLayout.jsx
+│   └── components/
+│       ├── AdminHeader.jsx
+│       └── AdminSidebar.jsx
+├── pages/              # Admin page components
+│   ├── Dashboard.jsx
+│   ├── Orders.jsx
+│   └── Products.jsx
+└── admin.routes.jsx    # Admin routing configuration
+```
+
+## Access Control
+
+### Backend Protection
+
+All admin routes require both authentication and admin role:
+
+```javascript
+// backend/routes/admin.js:4
+const { requireAuth, requireAdmin } = require("../middleware/auth");
+
+// Example protected route
+router.get("/productos",
+  requireAuth,    // Must have valid JWT
+  requireAdmin,   // Must have rol='admin'
+  adminController.getAllProducts
+);
+```
+
+### Frontend Protection
+
+Admin routes are wrapped with role checking:
+
+```jsx
+// Example protected admin route
+<Route path="/admin/*" element={
+  <ProtectedRoute adminOnly>
+    <AdminLayout />
+  </ProtectedRoute>
+} />
+```
+
+## Dashboard Overview
+
+The main dashboard (`frontend/src/admin/pages/Dashboard.jsx`) provides at-a-glance metrics and quick actions.
+
+### Analytics Cards
+
+Four key metrics are displayed:
+
+<CardGroup cols={4}>
+  <Card title="Total Sales" icon="dollar-sign">
+    Accumulated revenue from all non-cancelled orders
+  </Card>
+  <Card title="Total Orders" icon="shopping-bag">
+    Count of all orders placed
+  </Card>
+  <Card title="Users" icon="users">
+    Registered user accounts
+  </Card>
+  <Card title="Products" icon="boxes-stacked">
+    Active products in catalog
+  </Card>
+</CardGroup>
+
+### Stats API Endpoint
+
+```javascript
+// backend/controllers/adminController.js:64
+exports.getStats = async (req, res) => {
+  try {
+    const ventasResult = await pool.query(`
+      SELECT COALESCE(SUM(total), 0) AS total_ventas
+      FROM pedidos
+      WHERE estado != 'cancelado'
+    `);
+
+    const pedidosResult = await pool.query(
+      `SELECT COUNT(*) AS total_pedidos FROM pedidos`
+    );
+    
+    const usuariosResult = await pool.query(
+      `SELECT COUNT(*) AS total_usuarios FROM usuarios`
+    );
+    
+    const productosResult = await pool.query(
+      `SELECT COUNT(*) AS total_productos FROM productos`
+    );
+
+    res.json({
+      totalVentas: parseFloat(ventasResult.rows[0].total_ventas),
+      totalPedidos: parseInt(pedidosResult.rows[0].total_pedidos),
+      totalUsuarios: parseInt(usuariosResult.rows[0].total_usuarios),
+      totalProductos: parseInt(productosResult.rows[0].total_productos)
+    });
+  } catch (error) {
+    console.error("❌ Error obteniendo estadísticas:", error);
+    res.status(500).json({ error: "Error obteniendo estadísticas" });
+  }
+};
+```
+
+### useAdminStats Hook
+
+Frontend hook for fetching statistics:
+
+```javascript
+// frontend/src/admin/hooks/useAdminStats.js
+import { useState, useEffect } from 'react';
+import api from '../../services/api';
+
+export default function useAdminStats() {
+  const [stats, setStats] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    const fetchStats = async () => {
+      try {
+        const response = await api.get('/admin/stats');
+        setStats(response.data);
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchStats();
+  }, []);
+
+  return { stats, loading, error };
+}
+```
+
+### Dashboard UI Implementation
+
+<Tabs>
+  <Tab title="Stats Cards">
+    ```jsx
+    // frontend/src/admin/pages/Dashboard.jsx:106
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+      {/* Sales Card */}
+      <div className="group relative bg-gradient-to-br from-gray-900/90 rounded-2xl border border-gray-800 p-6">
+        <div className="flex items-center justify-between mb-6">
+          <div className="w-12 h-12 rounded-xl bg-sky-500/10 flex items-center justify-center">
+            <DollarSign className="w-6 h-6 text-sky-500" />
+          </div>
+          <div className="text-right">
+            <div className="text-3xl font-bold text-white">
+              ${(stats.totalSales || 0).toLocaleString()}
+            </div>
+            <div className="text-sm text-gray-400 mt-1">Ventas Totales</div>
+          </div>
+        </div>
+      </div>
+
+      {/* Orders Card */}
+      <div className="group relative bg-gradient-to-br from-gray-900/90 rounded-2xl border border-gray-800 p-6">
+        <div className="flex items-center justify-between mb-6">
+          <div className="w-12 h-12 rounded-xl bg-emerald-500/10 flex items-center justify-center">
+            <ShoppingBag className="w-6 h-6 text-emerald-500" />
+          </div>
+          <div className="text-right">
+            <div className="text-3xl font-bold text-white">
+              {stats.orders || 0}
+            </div>
+            <div className="text-sm text-gray-400 mt-1">Total Pedidos</div>
+          </div>
+        </div>
+      </div>
+
+      {/* Users & Products cards follow same pattern */}
+    </div>
+    ```
+  </Tab>
+  
+  <Tab title="Add Product Form">
+    ```jsx
+    // frontend/src/admin/pages/Dashboard.jsx:188
+    <div className="bg-gradient-to-br from-gray-900/80 rounded-2xl border border-gray-800 p-6">
+      <div className="flex items-center gap-3 mb-4">
+        <div className="w-10 h-10 rounded-full bg-accent/10 flex items-center justify-center">
+          <Package className="w-5 h-5 text-accent" />
+        </div>
+        <div>
+          <h3 className="text-2xl font-bold">
+            Agregar Nuevo Producto
+          </h3>
+          <p className="text-lg text-gray-400">
+            Completa el formulario para añadir un producto a tu catálogo
+          </p>
+        </div>
+      </div>
+
+      <div className="bg-gray-900/60 backdrop-blur-sm rounded-xl p-6 border border-gray-800">
+        <AddProductForm />
+      </div>
+    </div>
+    ```
+  </Tab>
+  
+  <Tab title="Recent Orders">
+    ```jsx
+    // frontend/src/admin/pages/Dashboard.jsx:211
+    <div className="bg-gradient-to-br from-gray-900/80 rounded-2xl border border-gray-800 p-6">
+      <div className="flex justify-between items-center mb-8">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-full bg-accent/10 flex items-center justify-center">
+            <BarChart3 className="w-5 h-5 text-accent" />
+          </div>
+          <div>
+            <h3 className="text-2xl font-bold">
+              Últimos Pedidos
+            </h3>
+            <p className="text-lg text-gray-400">
+              Revisa los pedidos recientes de tu tienda
+            </p>
+          </div>
+        </div>
+
+        {lastOrders.length > 0 && (
+          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-accent/10">
+            <div className="w-2 h-2 rounded-full bg-accent animate-pulse"></div>
+            <span className="text-sm font-medium text-accent">
+              {lastOrders.length} pedido{lastOrders.length !== 1 ? 's' : ''} reciente{lastOrders.length !== 1 ? 's' : ''}
+            </span>
+          </div>
+        )}
+      </div>
+
+      <AdminTable columns={columns} data={lastOrders} />
+    </div>
+    ```
+  </Tab>
+</Tabs>
+
+## Product Management
+
+The Products page (`frontend/src/admin/pages/Products.jsx`) provides full CRUD operations.
+
+### Product Table
+
+Displays all products with action buttons:
+
+```jsx
+// frontend/src/admin/pages/Products.jsx:62
+const columns = [
+  { header: "ID", accessor: "id" },
+  { header: "Nombre", accessor: "titulo" },
+  { 
+    header: "Precio", 
+    accessor: "precio", 
+    cell: (value) => `$${value}` 
+  },
+  { header: "Stock", accessor: "stock" },
+  {
+    header: "Acciones",
+    accessor: "acciones",
+    cell: (_, row) => (
+      <div className="flex gap-2">
+        <button
+          onClick={async () => {
+            if (window.confirm(`¿Eliminar "${row.titulo}"?`)) {
+              try {
+                await deleteProduct(row.id);
+                showToast("Producto eliminado ✔");
+              } catch (error) {
+                showToast("❌ Error al eliminar");
+              }
+            }
+          }}
+          className="px-2 py-1 text-xs bg-red-600 text-white rounded hover:bg-red-700"
+        >
+          Borrar
+        </button>
+
+        <button
+          onClick={() => handleEditClick(row)}
+          className="px-2 py-1 text-xs bg-primary text-primary-foreground rounded hover:bg-primary/90"
+        >
+          Editar
+        </button>
+      </div>
+    ),
+  },
+];
+```
+
+### useProducts Hook
+
+Manages product state with CRUD operations:
+
+```javascript
+// frontend/src/admin/hooks/useProducts.js
+import { useState, useEffect } from 'react';
+import api from '../../services/api';
+
+export default function useProducts() {
+  const [products, setProducts] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  const fetchProducts = async () => {
+    try {
+      const response = await api.get('/admin/productos');
+      setProducts(response.data);
+    } catch (error) {
+      console.error('Error fetching products:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchProducts();
+  }, []);
+
+  const deleteProduct = async (id) => {
+    await api.delete(`/productos/${id}`);
+    await fetchProducts();  // Refresh list
+  };
+
+  const updateProduct = async (id, productData) => {
+    await api.put(`/productos/${id}`, productData);
+    await fetchProducts();  // Refresh list
+  };
+
+  return { products, loading, deleteProduct, updateProduct };
+}
+```
+
+### Edit Product Form
+
+Inline editing form with validation:
+
+```jsx
+// frontend/src/admin/pages/Products.jsx:105
+{editingProduct && (
+  <div className="max-w-3xl mx-auto mt-8">
+    <div className="bg-gray-800/60 backdrop-blur border border-gray-700 rounded-2xl">
+      <div className="px-6 py-5 border-b border-gray-700">
+        <h3 className="text-xl font-bold text-white">Editar Producto</h3>
+        <p className="text-sm text-gray-400 mt-1">Actualiza los detalles del producto</p>
+      </div>
+
+      <form onSubmit={handleSubmit} className="p-6 space-y-5">
+        {/* Name */}
+        <div>
+          <label className="block text-sm font-medium text-gray-300 mb-2">
+            Nombre del producto
+          </label>
+          <input
+            type="text"
+            value={formData.titulo}
+            onChange={(e) => handleInputChange("titulo", e.target.value)}
+            className="w-full px-4 py-3 bg-gray-900 border border-gray-700 rounded-lg"
+            required
+          />
+        </div>
+
+        {/* Price */}
+        <div>
+          <label className="block text-sm font-medium text-gray-300 mb-2">
+            Precio (CLP)
+          </label>
+          <input
+            type="number"
+            min="0"
+            value={formData.precio}
+            onChange={(e) => handleInputChange("precio", Number(e.target.value))}
+            className="w-full px-4 py-3 bg-gray-900 border border-gray-700 rounded-lg"
+            required
+          />
+        </div>
+
+        {/* Stock */}
+        <div>
+          <label className="block text-sm font-medium text-gray-300 mb-2">
+            Stock disponible
+          </label>
+          <input
+            type="number"
+            min="0"
+            value={formData.stock}
+            onChange={(e) => handleInputChange("stock", Number(e.target.value))}
+            className="w-full px-4 py-3 bg-gray-900 border border-gray-700 rounded-lg"
+            required
+          />
+        </div>
+
+        {/* Description */}
+        <div>
+          <label className="block text-sm font-medium text-gray-300 mb-2">
+            Descripción
+          </label>
+          <textarea
+            value={formData.descripcion}
+            onChange={(e) => handleInputChange("descripcion", e.target.value)}
+            rows="4"
+            className="w-full px-4 py-3 bg-gray-900 border border-gray-700 rounded-lg"
+          />
+        </div>
+
+        {/* Actions */}
+        <div className="flex gap-3 pt-2">
+          <button
+            type="submit"
+            className="px-6 py-3 bg-red-600 hover:bg-red-700 text-white font-medium rounded-lg flex-1"
+          >
+            Guardar cambios
+          </button>
+          <button
+            type="button"
+            onClick={() => setEditingProduct(null)}
+            className="px-6 py-3 bg-gray-700 hover:bg-gray-600 text-white font-medium rounded-lg flex-1"
+          >
+            Cancelar
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+)}
+```
+
+## Order Management
+
+The Orders page (`frontend/src/admin/pages/Orders.jsx`) displays all orders with status management.
+
+### Order Table Configuration
+
+```jsx
+// frontend/src/admin/pages/Orders.jsx:24
+const columns = [
+  { header: "ID", accessor: "id" },
+  {
+    header: "Cliente",
+    accessor: "comprador_nombre",
+    cell: (value, row) => (
+      <div className="flex flex-col">
+        <span className="font-medium">{row?.comprador_nombre}</span>
+        <span className="text-xs text-muted-foreground">
+          {row?.direccion_envio || "Sin dirección"}
+        </span>
+      </div>
+    ),
+  },
+  {
+    header: "Estado",
+    accessor: "estado",
+    cell: (value) => <StatusBadge status={value} />,
+  },
+  {
+    header: "Total",
+    accessor: "total",
+    cell: (value, row) => {
+      const monto = Number(row?.total || 0);
+      return `$${monto.toLocaleString("es-CL")}`;
+    },
+  },
+  {
+    header: "Acciones",
+    cell: (value, row) => {
+      const estadoActual = String(row?.estado || "").toLowerCase();
+
+      if (estadoActual !== "pendiente") {
+        return (
+          <span className="text-xs text-gray-500 italic">
+            Procesado
+          </span>
+        );
+      }
+
+      return (
+        <div className="flex gap-2">
+          <button
+            onClick={() => updateOrderStatus(row.id, "pagado")}
+            className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded"
+          >
+            Aprobar
+          </button>
+          <button
+            onClick={() => updateOrderStatus(row.id, "cancelado")}
+            className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded"
+          >
+            Anular
+          </button>
+        </div>
+      );
+    },
+  },
+];
+```
+
+### Order Status Badge
+
+Color-coded status indicators:
+
+```jsx
+// frontend/src/admin/components/StatusBadge.jsx
+export default function StatusBadge({ status }) {
+  const statusConfig = {
+    pendiente: { color: 'bg-yellow-500/10 text-yellow-500', label: 'Pendiente' },
+    pagado: { color: 'bg-emerald-500/10 text-emerald-500', label: 'Pagado' },
+    enviado: { color: 'bg-blue-500/10 text-blue-500', label: 'Enviado' },
+    entregado: { color: 'bg-green-500/10 text-green-500', label: 'Entregado' },
+    cancelado: { color: 'bg-rose-500/10 text-rose-500', label: 'Cancelado' },
+    rechazado: { color: 'bg-red-500/10 text-red-500', label: 'Rechazado' },
+  };
+
+  const config = statusConfig[status?.toLowerCase()] || statusConfig.pendiente;
+
+  return (
+    <span className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-medium ${config.color}`}>
+      {config.label}
+    </span>
+  );
+}
+```
+
+### useOrders Hook
+
+Fetches and manages order data:
+
+```javascript
+// frontend/src/admin/hooks/useOrders.js
+import { useState, useEffect } from 'react';
+import api from '../../services/api';
+
+export default function useOrders() {
+  const [orders, setOrders] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  const fetchOrders = async () => {
+    try {
+      const response = await api.get('/admin/pedidos');
+      setOrders(response.data);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchOrders();
+  }, []);
+
+  const updateOrderStatus = async (id, estado) => {
+    try {
+      await api.put(`/admin/pedidos/${id}/estado`, { estado });
+      await fetchOrders();  // Refresh list
+    } catch (err) {
+      console.error('Error updating order status:', err);
+    }
+  };
+
+  return { orders, loading, error, updateOrderStatus };
+}
+```
+
+### Backend: Update Order Status
+
+```javascript
+// backend/controllers/adminController.js:43
+exports.updateOrderStatus = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { estado } = req.body;
+
+    await pool.query(
+      `UPDATE pedidos SET estado = $1 WHERE id = $2`,
+      [estado, id]
+    );
+
+    res.json({ ok: true });
+  } catch (error) {
+    console.error("❌ Error actualizando estado del pedido:", error);
+    res.status(500).json({ error: "Error actualizando pedido" });
+  }
+};
+```
+
+## Reusable Components
+
+### AdminTable Component
+
+Generic table component for all admin lists:
+
+```jsx
+// frontend/src/admin/components/AdminTable.jsx
+export default function AdminTable({ columns, data }) {
+  if (!data || data.length === 0) {
+    return (
+      <div className="text-center py-8 text-gray-400">
+        No hay datos para mostrar
+      </div>
+    );
+  }
+
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full">
+        <thead>
+          <tr className="border-b border-gray-800">
+            {columns.map((col, idx) => (
+              <th key={idx} className="px-4 py-3 text-left text-sm font-semibold text-gray-300">
+                {col.header}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {data.map((row, rowIdx) => (
+            <tr key={rowIdx} className="border-b border-gray-800/50 hover:bg-gray-800/30 transition-colors">
+              {columns.map((col, colIdx) => (
+                <td key={colIdx} className="px-4 py-3 text-sm text-gray-200">
+                  {col.cell 
+                    ? col.cell(row[col.accessor], row) 
+                    : row[col.accessor]
+                  }
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+```
+
+**Usage:**
+```jsx
+<AdminTable 
+  columns={[
+    { header: "ID", accessor: "id" },
+    { header: "Name", accessor: "name" },
+    { 
+      header: "Actions", 
+      cell: (value, row) => <button onClick={() => edit(row)}>Edit</button>
+    }
+  ]} 
+  data={items}
+/>
+```
+
+### AddProductForm Component
+
+Form for creating new products with image upload:
+
+```jsx
+// frontend/src/admin/components/AddProductForm.jsx (simplified)
+export default function AddProductForm() {
+  const [formData, setFormData] = useState({
+    nombre: '',
+    precio: 0,
+    stock: 0,
+    categoria: '',
+    descripcion: ''
+  });
+  const [images, setImages] = useState([]);
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setSubmitting(true);
+
+    try {
+      const formPayload = new FormData();
+      Object.keys(formData).forEach(key => {
+        formPayload.append(key, formData[key]);
+      });
+      
+      images.forEach(image => {
+        formPayload.append('images', image);
+      });
+
+      await api.post('/productos', formPayload, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+
+      // Reset form
+      setFormData({ nombre: '', precio: 0, stock: 0, categoria: '', descripcion: '' });
+      setImages([]);
+      alert('Producto creado exitosamente');
+    } catch (error) {
+      console.error('Error creating product:', error);
+      alert('Error al crear producto');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-4">
+      <input
+        type="text"
+        placeholder="Nombre del producto"
+        value={formData.nombre}
+        onChange={(e) => setFormData({ ...formData, nombre: e.target.value })}
+        required
+      />
+      
+      <input
+        type="number"
+        placeholder="Precio"
+        value={formData.precio}
+        onChange={(e) => setFormData({ ...formData, precio: Number(e.target.value) })}
+        required
+      />
+      
+      <input
+        type="number"
+        placeholder="Stock"
+        value={formData.stock}
+        onChange={(e) => setFormData({ ...formData, stock: Number(e.target.value) })}
+        required
+      />
+      
+      <input
+        type="file"
+        multiple
+        accept="image/*"
+        onChange={(e) => setImages(Array.from(e.target.files))}
+      />
+      
+      <button type="submit" disabled={submitting}>
+        {submitting ? 'Creando...' : 'Crear Producto'}
+      </button>
+    </form>
+  );
+}
+```
+
+## Admin Layout
+
+Consistent layout with header and sidebar:
+
+```jsx
+// frontend/src/admin/layout/AdminLayout.jsx
+import AdminHeader from './components/AdminHeader';
+import AdminSidebar from './components/AdminSidebar';
+import { Outlet } from 'react-router-dom';
+
+export default function AdminLayout() {
+  return (
+    <div className="flex min-h-screen bg-gray-950">
+      <AdminSidebar />
+      
+      <div className="flex-1">
+        <AdminHeader />
+        
+        <main className="p-6">
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  );
+}
+```
+
+## Backend API Endpoints Summary
+
+### Products
+
+<Accordion title="GET /api/admin/productos">
+  Returns all products (including inactive) for admin management.
+  
+  ```javascript
+  // backend/controllers/adminController.js:7
+  exports.getAllProducts = async (req, res) => {
+    const result = await pool.query(`
+      SELECT p.*, c.nombre AS categoria_nombre
+      FROM productos p
+      LEFT JOIN categorias c ON p.categoria_id = c.id
+      ORDER BY p.created_at DESC
+    `);
+    res.json(result.rows);
+  };
+  ```
+</Accordion>
+
+### Orders
+
+<Accordion title="GET /api/admin/pedidos">
+  Returns all orders with user information.
+  
+  ```javascript
+  // backend/controllers/adminController.js:27
+  exports.getAllOrders = async (req, res) => {
+    const result = await pool.query(`
+      SELECT p.*, u.nombre AS usuario_nombre, u.email AS usuario_email
+      FROM pedidos p
+      LEFT JOIN usuarios u ON p.usuario_id = u.id
+      ORDER BY p.created_at DESC
+    `);
+    res.json(result.rows);
+  };
+  ```
+</Accordion>
+
+<Accordion title="PUT /api/admin/pedidos/:id/estado">
+  Updates order status.
+  
+  **Request:**
+  ```json
+  { "estado": "pagado" }
+  ```
+</Accordion>
+
+### Users
+
+<Accordion title="GET /api/admin/usuarios">
+  Returns all users (excluding passwords).
+</Accordion>
+
+<Accordion title="PUT /api/admin/usuarios/:id/rol">
+  Updates user role.
+  
+  **Request:**
+  ```json
+  { "rol": "admin" }
+  ```
+</Accordion>
+
+<Accordion title="DELETE /api/admin/usuarios/:id">
+  Deletes a user account.
+</Accordion>
+
+## Styling & Design
+
+The admin panel uses a dark, modern design with:
+
+- **Color Scheme:** Dark grays with accent colors
+- **Glass morphism:** Frosted glass effects on cards
+- **Gradients:** Subtle background gradients
+- **Icons:** Lucide React icons throughout
+- **Animations:** Smooth transitions and hover effects
+
+### Example Card Styling
+
+```jsx
+<div className="group relative bg-gradient-to-br from-gray-900/90 via-gray-900/80 to-gray-900/90 rounded-2xl border border-gray-800 p-6 shadow-xl hover:shadow-2xl transition-all duration-500 hover:-translate-y-1">
+  {/* Card content */}
+</div>
+```
+
+## Performance Considerations
+
+<AccordionGroup>
+  <Accordion title="Data Fetching">
+    - Custom hooks centralize API calls
+    - Automatic refetch after mutations
+    - Loading states prevent UI jank
+    
+    ```javascript
+    const { products, loading } = useProducts();
+    
+    if (loading) return <LoadingSpinner />;
+    ```
+  </Accordion>
+  
+  <Accordion title="Table Optimization">
+    - Virtual scrolling for large datasets (consider react-window)
+    - Pagination for 100+ items
+    - Debounced search inputs
+    
+    ```javascript
+    const [searchTerm, setSearchTerm] = useState('');
+    const debouncedSearch = useDebounce(searchTerm, 300);
+    ```
+  </Accordion>
+  
+  <Accordion title="Image Upload">
+    - Client-side compression before upload
+    - Progress indicators for large files
+    - Multiple file support with preview
+  </Accordion>
+</AccordionGroup>
+
+## Security Checklist
+
+<Steps>
+  <Step title="Authentication">
+    - All admin routes require valid JWT
+    - Token validated on every request
+    - Expired tokens force re-login
+  </Step>
+  
+  <Step title="Authorization">
+    - Role check on backend for every admin endpoint
+    - Frontend checks are cosmetic only
+    - Database queries verify user permissions
+  </Step>
+  
+  <Step title="Input Validation">
+    - Server-side validation for all inputs
+    - SQL injection prevention with parameterized queries
+    - File upload validation (type, size, count)
+  </Step>
+  
+  <Step title="Audit Trail">
+    - Log all admin actions
+    - Track who modified what and when
+    - Webhook logging for payment operations
+  </Step>
+</Steps>
+
+## Common Tasks
+
+### Making a User Admin
+
+Manually update the database:
+
+```sql
+UPDATE usuarios 
+SET rol = 'admin' 
+WHERE email = 'admin@blackmichi.com';
+```
+
+Or use the admin panel Users page to update roles.
+
+### Bulk Product Import
+
+Create a script for CSV import:
+
+```javascript
+// scripts/importProducts.js
+const csv = require('csv-parser');
+const fs = require('fs');
+const pool = require('../lib/db');
+
+fs.createReadStream('products.csv')
+  .pipe(csv())
+  .on('data', async (row) => {
+    await pool.query(
+      'INSERT INTO productos (titulo, precio, stock) VALUES ($1, $2, $3)',
+      [row.titulo, row.precio, row.stock]
+    );
+  })
+  .on('end', () => {
+    console.log('Import complete');
+  });
+```
+
+### Exporting Reports
+
+Add export functionality to admin pages:
+
+```javascript
+const exportToCSV = (data, filename) => {
+  const csv = [
+    Object.keys(data[0]).join(','),
+    ...data.map(row => Object.values(row).join(','))
+  ].join('\n');
+  
+  const blob = new Blob([csv], { type: 'text/csv' });
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+};
+
+// Usage
+<button onClick={() => exportToCSV(orders, 'orders.csv')}>
+  Exportar Pedidos
+</button>
+```
+
+## Future Enhancements
+
+<CardGroup cols={2}>
+  <Card title="Advanced Analytics" icon="chart-line">
+    - Sales charts by date range
+    - Product performance metrics
+    - Customer lifetime value
+    - Revenue forecasting
+  </Card>
+  
+  <Card title="Inventory Management" icon="warehouse">
+    - Low stock alerts
+    - Automatic reorder points
+    - Supplier management
+    - Batch operations
+  </Card>
+  
+  <Card title="Email Notifications" icon="envelope">
+    - Order status updates
+    - Low stock alerts
+    - New user registrations
+    - Payment confirmations
+  </Card>
+  
+  <Card title="Multi-admin Support" icon="users-gear">
+    - Role-based permissions (view-only, editor, super-admin)
+    - Activity logs per admin
+    - Collaborative editing
+    - Admin user management
+  </Card>
+</CardGroup>
+
+## Related Documentation
+
+<CardGroup cols={3}>
+  <Card title="User Authentication" icon="user-shield" href="/features/user-accounts">
+    User roles and permissions
+  </Card>
+  
+  <Card title="Product Catalog" icon="boxes-stacked" href="/features/product-catalog">
+    Product management details
+  </Card>
+  
+  <Card title="Payment Processing" icon="credit-card" href="/features/payment-processing">
+    Order processing workflow
+  </Card>
+</CardGroup>

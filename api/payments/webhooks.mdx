@@ -1,0 +1,687 @@
+---
+title: "Flow Webhook Integration"
+description: "Complete guide to handling Flow payment webhooks, signature validation, and order processing"
+---
+
+## Overview
+
+Flow uses webhooks to notify your backend when payment status changes. This guide covers webhook configuration, signature validation, payment status handling, and troubleshooting.
+
+## Webhook Endpoints
+
+Black Michi Estudio implements two Flow callback endpoints:
+
+### Confirmation Webhook (Server-to-Server)
+
+**Endpoint**: `POST /api/payments/flow/confirmation`
+
+**Purpose**: Flow calls this endpoint to notify payment status changes
+
+**Caller**: Flow's servers (server-to-server)
+
+**When called**: Immediately when payment status changes (paid, rejected, cancelled)
+
+**Response**: HTTP status code only (200, 400, 404, 500)
+
+### Return URL (User Redirect)
+
+**Endpoint**: `GET/POST /api/payments/flow/return`
+
+**Purpose**: User is redirected here after completing payment on Flow
+
+**Caller**: User's browser
+
+**When called**: After user clicks "Return to merchant" on Flow
+
+**Response**: HTTP redirect to frontend with order details
+
+## Webhook Flow Diagram
+
+```mermaid
+sequenceDiagram
+    participant Customer
+    participant Frontend
+    participant Backend
+    participant Flow
+    participant Database
+
+    Customer->>Frontend: Add items to cart
+    Frontend->>Backend: POST /flow/create
+    Backend->>Database: Create order (estado: pendiente)
+    Backend->>Flow: POST /payment/create
+    Flow-->>Backend: Return payment token
+    Backend-->>Frontend: Return paymentUrl
+    Frontend->>Customer: Redirect to Flow
+    Customer->>Flow: Complete payment
+    Flow->>Backend: POST /flow/confirmation (webhook)
+    Backend->>Flow: GET /payment/getStatus
+    Flow-->>Backend: Return status (2 = paid)
+    Backend->>Database: Update order (estado: pagado)
+    Backend->>Database: Deduct stock
+    Backend-->>Flow: Return 200 OK
+    Flow->>Customer: Show success page
+    Customer->>Backend: Click "Return to merchant"
+    Backend->>Frontend: Redirect with order details
+    Frontend->>Customer: Show order confirmation
+```
+
+## Signature Verification (HMAC-SHA256)
+
+### Why Signature Validation?
+
+Signature validation ensures that webhook requests are genuinely from Flow and haven't been tampered with. This prevents:
+
+- Unauthorized payment confirmations
+- Order status manipulation
+- Fraudulent stock deductions
+
+### Signature Algorithm
+
+Flow uses HMAC-SHA256 signature with the following process:
+
+#### Step 1: Receive Parameters
+
+Flow sends parameters including signature `s`:
+
+```javascript
+const receivedParams = {
+  token: "A1B2C3D4E5F6",
+  s: "a1b2c3d4e5f6789abcdef..." // HMAC-SHA256 signature
+};
+```
+
+#### Step 2: Extract Signature
+
+Separate the signature from data to verify:
+
+```javascript
+const { s: receivedSignature, ...dataToSign } = receivedParams;
+```
+
+#### Step 3: Clean Parameters
+
+Remove null, undefined, and empty string values:
+
+```javascript
+const cleanParams = {};
+Object.keys(dataToSign).forEach(key => {
+  if (dataToSign[key] !== undefined && 
+      dataToSign[key] !== null && 
+      dataToSign[key] !== '') {
+    cleanParams[key] = dataToSign[key];
+  }
+});
+```
+
+#### Step 4: Sort Keys
+
+Sort parameter keys alphabetically:
+
+```javascript
+const sortedKeys = Object.keys(cleanParams).sort();
+// Example: ['apiKey', 'commerceOrder', 'subject', 'token']
+```
+
+#### Step 5: Concatenate
+
+Concatenate keys and values without separators:
+
+```javascript
+const stringToSign = sortedKeys
+  .map(key => `${key}${cleanParams[key]}`)
+  .join('');
+
+// Example result:
+// "apiKeyABC123commerceOrderBMS-123-XYZsubjectPedido #45tokenDEF456"
+```
+
+#### Step 6: Generate HMAC
+
+Generate HMAC-SHA256 using Flow secret key:
+
+```javascript
+const crypto = require('crypto');
+
+const expectedSignature = crypto
+  .createHmac('sha256', process.env.FLOW_SECRET_KEY)
+  .update(stringToSign)
+  .digest('hex');
+```
+
+#### Step 7: Compare
+
+Compare received and expected signatures:
+
+```javascript
+if (receivedSignature !== expectedSignature) {
+  console.error('❌ Invalid signature');
+  return res.status(400).send('Invalid signature');
+}
+
+console.log('✅ Signature valid');
+```
+
+### Complete Signature Validation Example
+
+```javascript
+function validateFlowSignature(params, secretKey) {
+  // Extract signature
+  const { s: receivedSignature, ...dataToSign } = params;
+  
+  if (!receivedSignature) {
+    return false;
+  }
+  
+  // Clean parameters
+  const cleanParams = {};
+  Object.keys(dataToSign).forEach(key => {
+    if (dataToSign[key] !== undefined && 
+        dataToSign[key] !== null && 
+        dataToSign[key] !== '') {
+      cleanParams[key] = dataToSign[key];
+    }
+  });
+  
+  // Sort and concatenate
+  const sortedKeys = Object.keys(cleanParams).sort();
+  const stringToSign = sortedKeys
+    .map(key => `${key}${cleanParams[key]}`)
+    .join('');
+  
+  // Generate expected signature
+  const expectedSignature = crypto
+    .createHmac('sha256', secretKey)
+    .update(stringToSign)
+    .digest('hex');
+  
+  // Compare
+  return receivedSignature === expectedSignature;
+}
+
+// Usage in webhook
+if (process.env.FLOW_ENV === 'production' && 
+    !validateFlowSignature(req.body, process.env.FLOW_SECRET_KEY)) {
+  return res.status(400).send('Invalid signature');
+}
+```
+
+### Environment-Based Validation
+
+**Sandbox Mode** (`FLOW_ENV=sandbox`):
+- Signature validation is **disabled**
+- Allows easier testing and development
+- Logs validation details for debugging
+
+**Production Mode** (`FLOW_ENV=production`):
+- Signature validation is **required**
+- Rejects requests with invalid signatures
+- Critical for security
+
+```javascript
+if (process.env.FLOW_ENV === 'production' && !validateFlowSignature(req.body)) {
+  console.error('❌ Invalid signature in production');
+  await logWebhookError('Invalid signature');
+  return res.status(400).send('Invalid signature');
+}
+
+if (process.env.FLOW_ENV === 'sandbox') {
+  console.log('⚠️ Skipping signature validation in sandbox mode');
+}
+```
+
+## Payment Status Handling
+
+### Status Codes
+
+Flow returns numeric status codes:
+
+| Code | Flow Status | Internal Status | Description |
+|------|-------------|-----------------|-------------|
+| 1 | Pending | `pendiente` | Payment initiated but not completed |
+| 2 | Paid | `pagado` | Payment successful and confirmed |
+| 3 | Rejected | `rechazado` | Payment rejected by processor |
+| 4 | Cancelled | `cancelado` | Payment cancelled by user or timeout |
+
+### Status Processing
+
+```javascript
+const statusMap = {
+  1: 'pendiente',
+  2: 'pagado',
+  3: 'rechazado',
+  4: 'cancelado'
+};
+
+const nuevoEstado = statusMap[payment.status] || 'pendiente';
+```
+
+### Database Updates by Status
+
+#### Status 2 (Paid) - Success
+
+**Order Update:**
+```sql
+UPDATE pedidos 
+SET 
+  flow_order = 789456,
+  flow_status = 2,
+  estado = 'pagado',
+  flow_payment_data = '{...}',
+  fecha_pago = NOW(),
+  updated_at = NOW()
+WHERE commerce_order = 'BMS-123-XYZ'
+```
+
+**Stock Deduction:**
+```sql
+UPDATE productos 
+SET stock = stock - 2, updated_at = NOW() 
+WHERE id = 15 AND stock >= 2
+```
+
+**Console Log:**
+```
+✅ Pago confirmado - Pedido #123
+📦 Stock actualizado: "Taza Cerámica" | Nuevo stock: 8
+```
+
+#### Status 3 (Rejected) - Failed
+
+**Order Update:**
+```sql
+UPDATE pedidos 
+SET 
+  flow_order = 789456,
+  flow_status = 3,
+  estado = 'rechazado',
+  flow_payment_data = '{...}',
+  updated_at = NOW()
+WHERE commerce_order = 'BMS-123-XYZ'
+```
+
+**No Stock Changes**
+
+**Console Log:**
+```
+❌ Pago rechazado - Pedido #123
+```
+
+#### Status 4 (Cancelled) - Abandoned
+
+**Order Update:**
+```sql
+UPDATE pedidos 
+SET 
+  flow_order = 789456,
+  flow_status = 4,
+  estado = 'cancelado',
+  flow_payment_data = '{...}',
+  updated_at = NOW()
+WHERE commerce_order = 'BMS-123-XYZ'
+```
+
+**No Stock Changes**
+
+**Console Log:**
+```
+🚫 Pago cancelado - Pedido #123
+```
+
+## Stock Management
+
+### Stock Deduction Logic
+
+Stock is **only deducted** when payment is confirmed (status = 2):
+
+```javascript
+if (payment.status === 2) {
+  console.log('✅ Pago confirmado - Descontando stock del Pedido #' + pedido.id);
+  
+  // Get order items
+  const itemsResult = await db.query(
+    'SELECT producto_id, cantidad FROM pedido_items WHERE pedido_id = $1',
+    [pedido.id]
+  );
+  
+  // Deduct stock for each product
+  for (const item of itemsResult.rows) {
+    const updateStock = await db.query(
+      `UPDATE productos 
+       SET stock = stock - $1, updated_at = NOW() 
+       WHERE id = $2 AND stock >= $3
+       RETURNING id, titulo, stock`,
+      [item.cantidad, item.producto_id, item.cantidad]
+    );
+    
+    if (updateStock.rows.length === 0) {
+      console.warn(`⚠️ Stock insuficiente para producto ID ${item.producto_id}`);
+    } else {
+      console.log(`📦 Stock actualizado: "${updateStock.rows[0].titulo}" | Nuevo stock: ${updateStock.rows[0].stock}`);
+    }
+  }
+}
+```
+
+### Stock Safety Features
+
+**Atomic Updates**: Uses `AND stock >= $3` condition
+```sql
+UPDATE productos 
+SET stock = stock - 2
+WHERE id = 15 AND stock >= 2  -- Only updates if sufficient stock
+```
+
+**No Negative Stock**: If stock becomes insufficient, update returns 0 rows
+
+**Individual Processing**: Each product updated separately; failures don't block others
+
+**Warning Logs**: Logs when stock is insufficient (shouldn't happen but handled gracefully)
+
+### Stock Timeline
+
+1. **Order Creation** (`/flow/create`): Stock is **validated** but **not deducted**
+2. **Payment Pending**: Stock remains unchanged
+3. **Payment Confirmed** (webhook): Stock is **deducted atomically**
+4. **Payment Rejected/Cancelled**: Stock remains unchanged
+
+## Webhook Logging
+
+### Database Schema
+
+All webhooks are logged to `flow_webhooks` table:
+
+```sql
+CREATE TABLE flow_webhooks (
+  id SERIAL PRIMARY KEY,
+  token VARCHAR(255) NOT NULL,
+  request_body JSONB,
+  request_headers JSONB,
+  ip_origen VARCHAR(45),
+  processed BOOLEAN DEFAULT false,
+  processing_error TEXT,
+  pedido_id INTEGER,
+  flow_order VARCHAR(255),
+  flow_status INTEGER,
+  created_at TIMESTAMP DEFAULT NOW()
+);
+```
+
+### Log Entry Example
+
+```json
+{
+  "id": 456,
+  "token": "A1B2C3D4E5F6",
+  "request_body": {
+    "token": "A1B2C3D4E5F6",
+    "s": "a1b2c3d4e5f6789..."
+  },
+  "request_headers": {
+    "content-type": "application/x-www-form-urlencoded",
+    "user-agent": "Flow-Webhook/1.0"
+  },
+  "ip_origen": "200.10.10.50",
+  "processed": true,
+  "processing_error": null,
+  "pedido_id": 123,
+  "flow_order": "789456",
+  "flow_status": 2,
+  "created_at": "2024-03-12T14:30:00Z"
+}
+```
+
+### Querying Webhook Logs
+
+**Recent webhooks:**
+```sql
+SELECT id, token, flow_order, flow_status, processed, created_at
+FROM flow_webhooks
+ORDER BY created_at DESC
+LIMIT 50;
+```
+
+**Failed webhooks:**
+```sql
+SELECT *
+FROM flow_webhooks
+WHERE processed = false OR processing_error IS NOT NULL
+ORDER BY created_at DESC;
+```
+
+**Webhooks for specific order:**
+```sql
+SELECT *
+FROM flow_webhooks
+WHERE pedido_id = 123
+ORDER BY created_at DESC;
+```
+
+## Troubleshooting
+
+### Webhook Not Received
+
+**Symptoms**: Payment completed on Flow but order status not updated
+
+**Possible Causes**:
+1. Backend not publicly accessible
+2. SSL certificate invalid
+3. Firewall blocking Flow IPs
+4. Webhook URL misconfigured in Flow dashboard
+
+**Solutions**:
+- Test endpoint accessibility: `curl https://your-backend.com/api/payments/flow/confirmation`
+- Check SSL: `curl -I https://your-backend.com`
+- Verify Flow dashboard webhook URL configuration
+- Check server logs for incoming requests
+
+### Invalid Signature Error
+
+**Symptoms**: Webhook returns 400 "Invalid signature"
+
+**Possible Causes**:
+1. Wrong `FLOW_SECRET_KEY` in environment
+2. Signature generation mismatch
+3. Request modified in transit (rare)
+
+**Solutions**:
+- Verify `FLOW_SECRET_KEY` matches Flow dashboard
+- Test in sandbox mode first (signature validation disabled)
+- Check for proxy/middleware modifying request body
+- Log received and expected signatures for comparison
+
+### Order Not Found Error
+
+**Symptoms**: Webhook returns 404 "Order not found"
+
+**Possible Causes**:
+1. Order creation failed before Flow payment
+2. Database transaction rolled back
+3. `commerce_order` mismatch
+
+**Solutions**:
+- Check `pedidos` table for matching `commerce_order`
+- Verify order creation logs
+- Check for database transaction rollbacks
+- Ensure `commerce_order` format consistency
+
+### Stock Not Deducted
+
+**Symptoms**: Payment confirmed but stock unchanged
+
+**Possible Causes**:
+1. Webhook processed but stock update failed
+2. Insufficient stock at webhook time (rare)
+3. Product deleted after order creation
+
+**Solutions**:
+- Check `flow_webhooks` table for `processed = true`
+- Query `productos` table for current stock
+- Check logs for stock update warnings
+- Manually deduct stock if needed
+
+### Duplicate Webhooks
+
+**Symptoms**: Multiple webhook calls for same payment
+
+**Behavior**: Safe - updates are idempotent
+
+**Why**: Flow may retry webhooks if no 200 response received
+
+**Solutions**:
+- Ensure endpoint responds quickly with 200
+- Check for slow database queries
+- Monitor webhook processing time
+- Database updates are idempotent (safe to retry)
+
+## Testing Webhooks
+
+### Sandbox Testing
+
+Test webhooks in development:
+
+```bash
+# Set environment to sandbox
+export FLOW_ENV=sandbox
+
+# Test webhook endpoint
+curl -X POST http://localhost:5000/api/payments/flow/confirmation \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "token=YOUR_TEST_TOKEN"
+```
+
+**Note**: Signature validation is disabled in sandbox mode.
+
+### Production Testing
+
+1. Make a small test payment in production Flow
+2. Monitor server logs for webhook receipt
+3. Verify order status updated
+4. Confirm stock deducted
+5. Check `flow_webhooks` table for log entry
+
+### Webhook Replay
+
+Manually replay a webhook from logs:
+
+```javascript
+// Get webhook from database
+const webhook = await db.query(
+  'SELECT request_body FROM flow_webhooks WHERE id = $1',
+  [webhookId]
+);
+
+// Replay webhook
+const response = await fetch('http://localhost:5000/api/payments/flow/confirmation', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+  body: new URLSearchParams(webhook.request_body)
+});
+```
+
+## Security Best Practices
+
+### 1. Always Validate Signatures in Production
+
+```javascript
+if (process.env.FLOW_ENV === 'production') {
+  if (!flowService.validateCallback(req.body)) {
+    return res.status(400).send('Invalid signature');
+  }
+}
+```
+
+### 2. Use HTTPS Only
+
+- Production webhooks must use HTTPS
+- Valid SSL certificate required
+- Flow rejects self-signed certificates
+
+### 3. IP Whitelisting (Optional)
+
+Restrict webhook endpoint to Flow IPs:
+
+```javascript
+const FLOW_IPS = [
+  // Add Flow's official IP addresses
+];
+
+if (!FLOW_IPS.includes(req.ip)) {
+  return res.status(403).send('Forbidden');
+}
+```
+
+### 4. Rate Limiting
+
+Protect against abuse:
+
+```javascript
+const rateLimit = require('express-rate-limit');
+
+const webhookLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000, // 1 minute
+  max: 100 // 100 requests per minute
+});
+
+app.use('/api/payments/flow/confirmation', webhookLimiter);
+```
+
+### 5. Audit Logging
+
+- Log all webhook requests (already implemented)
+- Monitor for suspicious patterns
+- Alert on repeated failures
+- Store full request details for forensics
+
+## Performance Optimization
+
+### 1. Fast Response Time
+
+Flow expects response within 30 seconds:
+
+```javascript
+// Set timeout
+req.setTimeout(25000); // 25 seconds
+
+// Respond quickly
+res.sendStatus(200);
+
+// Process async tasks after response (if needed)
+```
+
+### 2. Database Connection Pooling
+
+Use connection pooling for faster queries:
+
+```javascript
+const { Pool } = require('pg');
+
+const pool = new Pool({
+  max: 20,
+  idleTimeoutMillis: 30000,
+  connectionTimeoutMillis: 2000
+});
+```
+
+### 3. Minimize External API Calls
+
+Only call Flow API when necessary:
+
+```javascript
+// Required: Get payment status
+const payment = await flowService.getPaymentStatus(token);
+
+// Not required: Additional status checks
+// Avoid redundant API calls
+```
+
+### 4. Background Stock Processing
+
+For high-volume stores, consider background processing:
+
+```javascript
+// Quick response
+res.sendStatus(200);
+
+// Queue stock deduction
+await queue.add('deduct-stock', { pedidoId, items });
+```

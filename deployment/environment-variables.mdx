@@ -1,0 +1,685 @@
+---
+title: 'Environment Variables'
+description: 'Complete reference for all environment variables in Black Michi Estudio platform'
+icon: 'gear'
+---
+
+## Overview
+
+Environment variables configure the Black Michi Estudio platform for different deployment environments. This guide covers all variables used across frontend and backend services.
+
+<Warning>
+  Never commit environment files (`.env`, `.env.production`) to version control. Use `.gitignore` to exclude them.
+</Warning>
+
+## Variable Categories
+
+<CardGroup cols={2}>
+  <Card title="Backend Variables" icon="server">
+    Database, API keys, authentication, and server configuration
+  </Card>
+  <Card title="Frontend Variables" icon="browser">
+    API endpoints and build-time configuration
+  </Card>
+  <Card title="Required" icon="circle-exclamation">
+    Critical variables needed for basic functionality
+  </Card>
+  <Card title="Optional" icon="circle-check">
+    Feature-specific variables for payments, OAuth, storage
+  </Card>
+</CardGroup>
+
+## Backend Environment Variables
+
+### Database Configuration
+
+<ParamField path="DATABASE_URL" type="string" required>
+  PostgreSQL connection string (preferred method)
+  
+  **Format**: `postgresql://user:password@host:port/database?sslmode=require`
+  
+  **Example**:
+  ```bash
+  DATABASE_URL=postgresql://postgres:hola123@localhost:5432/blackmichiestudio
+  ```
+  
+  **Used in**: `backend/lib/db.js:5`
+  
+  <Tip>
+    Render and most cloud providers provide this automatically. Takes precedence over individual DB_* variables.
+  </Tip>
+</ParamField>
+
+<ParamField path="DB_HOST" type="string" default="localhost">
+  PostgreSQL server hostname
+  
+  **Examples**:
+  - Docker: `db` (service name)
+  - Local: `localhost`
+  - Render: `dpg-xxx.oregon-postgres.render.com`
+  
+  **Used in**: `backend/lib/db.js:15`
+</ParamField>
+
+<ParamField path="DB_PORT" type="number" default="5432">
+  PostgreSQL server port
+  
+  **Used in**: `backend/lib/db.js:16`
+</ParamField>
+
+<ParamField path="DB_NAME" type="string" default="blackmichiestudio">
+  PostgreSQL database name
+  
+  **Used in**: `backend/lib/db.js:17`
+</ParamField>
+
+<ParamField path="DB_USER" type="string" default="postgres">
+  PostgreSQL username
+  
+  **Used in**: `backend/lib/db.js:18`
+</ParamField>
+
+<ParamField path="DB_PASSWORD" type="string" default="hola123">
+  PostgreSQL password
+  
+  <Warning>
+    Change default password in production! Never use `hola123` outside development.
+  </Warning>
+  
+  **Used in**: `backend/lib/db.js:19`
+</ParamField>
+
+### Server Configuration
+
+<ParamField path="PORT" type="number" default="3000">
+  Port the backend server listens on
+  
+  **Important**: Render and other platforms set this dynamically. Never hardcode.
+  
+  **Used in**: `backend/index.js:47`
+  
+  ```javascript
+  const PORT = process.env.PORT || 3000;
+  app.listen(PORT, '0.0.0.0', () => {...});
+  ```
+</ParamField>
+
+<ParamField path="NODE_ENV" type="string" default="development">
+  Node.js environment mode
+  
+  **Values**: `development`, `production`, `test`
+  
+  **Effects**:
+  - Enables/disables verbose logging
+  - Controls SSL requirements for database
+  - Activates keep-alive service
+  - Affects error message detail
+  
+  **Used in**: `backend/index.js:160,295,313`
+</ParamField>
+
+<ParamField path="FRONTEND_URL" type="string">
+  Frontend application URL for CORS configuration
+  
+  **Examples**:
+  - Development: `http://localhost:5173`
+  - Production: `https://blackmichi.com`
+  
+  **Used in**: CORS middleware, payment redirects
+  
+  <Info>
+    Current CORS configuration allows all origins. Set this for stricter security.
+  </Info>
+</ParamField>
+
+<ParamField path="BACKEND_URL" type="string">
+  Backend server URL (for payment callbacks)
+  
+  **Example**: `https://blackmichi-backend.onrender.com`
+  
+  **Used in**: `backend/routes/payments.js:168-169`
+  
+  ```javascript
+  urlConfirmation: `${process.env.BACKEND_URL}/api/payments/flow/confirmation`,
+  urlReturn: `${process.env.BACKEND_URL}/api/payments/flow/return`
+  ```
+</ParamField>
+
+### Authentication
+
+<ParamField path="JWT_SECRET" type="string" default="supersecret" required>
+  Secret key for signing JWT tokens
+  
+  **Used in**: `backend/middleware/auth.js:4`, `backend/controllers/authController.js:7`
+  
+  <Warning>
+    Generate a strong random string for production:
+    ```bash
+    # Generate secure secret
+    node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
+    ```
+  </Warning>
+  
+  **Example**:
+  ```bash
+  JWT_SECRET=a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0u1v2w3x4y5z6
+  ```
+</ParamField>
+
+### Google OAuth (Optional)
+
+<ParamField path="GOOGLE_CLIENT_ID" type="string">
+  Google OAuth 2.0 client ID
+  
+  **Format**: `xxxxx.apps.googleusercontent.com`
+  
+  **Used in**: `backend/services/googleAuthService.js:4,22`
+  
+  **Setup**:
+  1. Go to [Google Cloud Console](https://console.cloud.google.com)
+  2. Create OAuth 2.0 credentials
+  3. Add authorized origins and redirect URIs
+</ParamField>
+
+<ParamField path="GOOGLE_CLIENT_SECRET" type="string">
+  Google OAuth 2.0 client secret
+  
+  **Used in**: Google authentication flow
+  
+  <Note>
+    Only needed if implementing server-side Google OAuth flow.
+  </Note>
+</ParamField>
+
+### Payment Gateway (Flow) (Optional)
+
+<ParamField path="FLOW_API_KEY" type="string">
+  Flow payment gateway API key
+  
+  **Used in**: `backend/services/flowService.js:8`
+</ParamField>
+
+<ParamField path="FLOW_SECRET_KEY" type="string">
+  Flow payment gateway secret key for signing requests
+  
+  **Used in**: `backend/services/flowService.js:9`
+  
+  <Warning>
+    Keep this secret secure. Used to validate payment callbacks.
+  </Warning>
+</ParamField>
+
+<ParamField path="FLOW_ENV" type="string" default="sandbox">
+  Flow environment mode
+  
+  **Values**: `sandbox`, `production`
+  
+  **Used in**: `backend/services/flowService.js:10`
+  
+  ```javascript
+  this.baseURL = process.env.FLOW_ENV === 'production'
+    ? 'https://www.flow.cl/api'
+    : 'https://sandbox.flow.cl/api'
+  ```
+</ParamField>
+
+### Supabase Storage (Optional)
+
+<ParamField path="SUPABASE_URL" type="string">
+  Supabase project URL
+  
+  **Format**: `https://xxxxx.supabase.co`
+  
+  **Used in**: `backend/services/supabaseService.js:6`
+  
+  **Purpose**: File storage for product images, hero images, etc.
+</ParamField>
+
+<ParamField path="SUPABASE_SERVICE_KEY" type="string">
+  Supabase service role key (admin access)
+  
+  **Used in**: `backend/services/supabaseService.js:7`
+  
+  <Warning>
+    Service role key has full admin access. Never expose in frontend.
+  </Warning>
+</ParamField>
+
+<ParamField path="SUPABASE_ANON_KEY" type="string">
+  Supabase anonymous public key
+  
+  **Used in**: Public file access, frontend operations
+</ParamField>
+
+<ParamField path="SUPABASE_BUCKET" type="string" default="BlackMichiEstudio">
+  Supabase storage bucket name
+  
+  **Used in**: `backend/services/supabaseService.js:10`
+</ParamField>
+
+### Render-Specific
+
+<ParamField path="RENDER" type="boolean">
+  Flag indicating running on Render platform
+  
+  **Set automatically by Render**
+  
+  **Used in**: `backend/index.js:313` (enables keep-alive)
+</ParamField>
+
+<ParamField path="RENDER_EXTERNAL_URL" type="string">
+  External URL of the Render service (for keep-alive)
+  
+  **Example**: `https://blackmichi-backend.onrender.com`
+  
+  **Used in**: `backend/lib/keepAlive.js:11`
+  
+  **Purpose**: Prevents free tier services from sleeping by pinging itself
+</ParamField>
+
+## Frontend Environment Variables
+
+<Note>
+  Vite environment variables must be prefixed with `VITE_` to be exposed to the frontend.
+</Note>
+
+### API Configuration
+
+<ParamField path="VITE_API_BASE_URL" type="string" required>
+  Backend API base URL
+  
+  **Development**:
+  ```bash
+  VITE_API_BASE_URL=http://localhost:3000
+  ```
+  
+  **Production (Render)**:
+  ```bash
+  VITE_API_BASE_URL=https://blackmichi-backend.onrender.com
+  ```
+  
+  **Production (Docker)**:
+  ```bash
+  VITE_API_BASE_URL=http://localhost
+  ```
+  
+  <Warning>
+    Do NOT include `/api` suffix. The frontend appends this automatically.
+  </Warning>
+  
+  **Used in**: `frontend/src/config/api.js` or similar
+  
+  **Verification**: Check browser console for:
+  ```javascript
+  console.log('🔍 VITE_API_BASE_URL:', import.meta.env.VITE_API_BASE_URL);
+  console.log('🔍 Final API URL:', import.meta.env.VITE_API_BASE_URL + '/api');
+  ```
+</ParamField>
+
+## Environment Files
+
+### Backend `.env` Template
+
+<CodeGroup>
+```bash .env (Development)
+# Database
+DATABASE_URL=postgresql://postgres:hola123@localhost:5432/blackmichiestudio
+# OR
+DB_HOST=localhost
+DB_PORT=5432
+DB_NAME=blackmichiestudio
+DB_USER=postgres
+DB_PASSWORD=hola123
+
+# Server
+PORT=3000
+NODE_ENV=development
+FRONTEND_URL=http://localhost:5173
+
+# Auth
+JWT_SECRET=your_jwt_secret_here
+
+# Google OAuth (Optional)
+GOOGLE_CLIENT_ID=your_client_id.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=your_client_secret
+
+# Supabase Storage (Optional)
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_SERVICE_KEY=your_service_key
+SUPABASE_ANON_KEY=your_anon_key
+SUPABASE_BUCKET=BlackMichiEstudio
+
+# Flow Payments (Optional)
+FLOW_API_KEY=your_api_key
+FLOW_SECRET_KEY=your_secret_key
+FLOW_ENV=sandbox
+BACKEND_URL=http://localhost:3000
+```
+
+```bash .env (Production - Render)
+# Database (from Render dashboard)
+DATABASE_URL=postgresql://user:pass@dpg-xxx.oregon-postgres.render.com:5432/dbname
+
+# Server
+NODE_ENV=production
+FRONTEND_URL=https://blackmichi-frontend.onrender.com
+BACKEND_URL=https://blackmichi-backend.onrender.com
+
+# Auth
+JWT_SECRET=a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0u1v2w3x4y5z6
+
+# Google OAuth
+GOOGLE_CLIENT_ID=xxxxx.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=xxxxx
+
+# Supabase
+SUPABASE_URL=https://xxxxx.supabase.co
+SUPABASE_SERVICE_KEY=xxxxx
+SUPABASE_ANON_KEY=xxxxx
+SUPABASE_BUCKET=BlackMichiEstudio
+
+# Flow Payments
+FLOW_API_KEY=xxxxx
+FLOW_SECRET_KEY=xxxxx
+FLOW_ENV=production
+
+# Render Keep-Alive
+RENDER_EXTERNAL_URL=https://blackmichi-backend.onrender.com
+```
+
+```bash .env (Docker Compose)
+# These are set in docker-compose.yml, not .env file
+# See docker-compose.yml for backend environment section
+```
+</CodeGroup>
+
+### Frontend `.env` Template
+
+<CodeGroup>
+```bash .env (Development)
+# API Configuration
+VITE_API_BASE_URL=http://localhost:3000
+```
+
+```bash .env.production (Render)
+# API Configuration
+VITE_API_BASE_URL=https://blackmichi-backend.onrender.com
+```
+
+```bash .env.production (Docker)
+# API Configuration
+# Access through nginx reverse proxy
+VITE_API_BASE_URL=http://localhost
+```
+</CodeGroup>
+
+## Configuration by Deployment Type
+
+### Docker Compose
+
+**Backend environment** (set in `docker-compose.yml`):
+```yaml
+backend:
+  environment:
+    - DB_HOST=db
+    - DB_PORT=5432
+    - DB_NAME=blackmichiestudio
+    - DB_USER=postgres
+    - DB_PASSWORD=your_secure_password
+    - NODE_ENV=production
+    - JWT_SECRET=your_jwt_secret
+    - FRONTEND_URL=http://localhost
+```
+
+**Frontend**: Build-time variable set during Docker build
+```dockerfile
+ARG VITE_API_BASE_URL=http://localhost
+ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
+RUN npm run build
+```
+
+### Render Platform
+
+**Backend**: Set in Render Dashboard → Service → Environment
+- Each variable as separate key-value pair
+- Sensitive values are encrypted
+- Changes trigger automatic redeploy
+
+**Frontend**: Set in Render Dashboard → Service → Environment
+- Only `VITE_API_BASE_URL` needed
+- Injected at build time
+- Must rebuild to update
+
+### Local Development
+
+**Backend**: `.env` file in `backend/` directory
+```bash
+backend/
+├── .env              # Your local config
+├── .env.example      # Template (committed)
+├── index.js
+└── ...
+```
+
+**Frontend**: `.env` file in `frontend/` directory
+```bash
+frontend/
+├── .env              # Your local config
+├── .env.example      # Template (committed)
+├── index.html
+└── ...
+```
+
+## Security Best Practices
+
+<AccordionGroup>
+  <Accordion title="Never commit secrets">
+    **Always add to `.gitignore`**:
+    ```gitignore
+    # Environment variables
+    .env
+    .env.local
+    .env.production
+    .env.development
+    
+    # Keep examples
+    !.env.example
+    ```
+  </Accordion>
+
+  <Accordion title="Use strong secrets">
+    **Generate cryptographically secure secrets**:
+    ```bash
+    # JWT Secret (64 bytes)
+    node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
+    
+    # Generic secret (32 bytes)
+    openssl rand -hex 32
+    
+    # Base64 secret
+    openssl rand -base64 32
+    ```
+  </Accordion>
+
+  <Accordion title="Separate environments">
+    **Use different credentials for each environment**:
+    - Development: Test credentials
+    - Staging: Separate database and keys
+    - Production: Production credentials only
+    
+    Never reuse production secrets in development.
+  </Accordion>
+
+  <Accordion title="Rotate secrets regularly">
+    **Change sensitive credentials periodically**:
+    - JWT secrets: Every 90 days
+    - Database passwords: Every 180 days
+    - API keys: When team members leave
+    - OAuth secrets: Annually
+  </Accordion>
+
+  <Accordion title="Use secret management">
+    **For production, consider**:
+    - AWS Secrets Manager
+    - HashiCorp Vault
+    - Render Environment Groups
+    - Docker Secrets
+    
+    Avoid hardcoding secrets in docker-compose or CI/CD.
+  </Accordion>
+</AccordionGroup>
+
+## Validation
+
+### Backend Startup Validation
+
+The backend validates required variables on startup (`backend/index.js:13-19`):
+
+```javascript
+const requiredEnvVars = ['DB_HOST', 'DB_NAME', 'DB_USER', 'DB_PASSWORD'];
+const missingVars = requiredEnvVars.filter(v => !process.env[v]);
+
+if (missingVars.length > 0) {
+  console.warn(`⚠️ Variables de entorno faltantes: ${missingVars.join(', ')}`);
+  console.warn('⚠️ Usando DATABASE_URL si está disponible...');
+}
+```
+
+### Test Endpoints
+
+**Verify environment configuration**:
+
+<CodeGroup>
+```bash Test Database Connection
+curl http://localhost:3000/test-db
+
+# Returns configured variables and connection status
+```
+
+```bash Check Server Status
+curl http://localhost:3000/
+
+# Returns environment, port, and status
+```
+
+```bash Health Check
+curl http://localhost:3000/health
+
+# Returns uptime and memory usage
+```
+</CodeGroup>
+
+## Troubleshooting
+
+### Variable Not Loading
+
+**Symptoms**: `process.env.VARIABLE_NAME` is `undefined`
+
+**Solutions**:
+1. **Backend**: Ensure `require('dotenv').config()` is at top of `index.js`
+2. **Frontend**: Verify variable starts with `VITE_`
+3. **Docker**: Check variable is in `docker-compose.yml` environment section
+4. **Render**: Verify variable is saved in dashboard (click Save)
+5. Restart development server or rebuild container
+
+### Frontend Can't Reach Backend
+
+**Symptoms**: Network errors, CORS failures
+
+**Check**:
+```javascript
+// In browser console
+console.log(import.meta.env.VITE_API_BASE_URL);
+
+// Should output your backend URL
+// NOT undefined or "undefined"
+```
+
+**Solutions**:
+1. Verify `VITE_API_BASE_URL` in frontend `.env`
+2. Rebuild frontend: `npm run build`
+3. Don't include `/api` in the URL
+4. Check for typos: `VITE_API_BASE_URL` not `VITE_API_URL`
+
+### Database Connection Errors
+
+**Symptoms**: "Error de conexión a la base de datos"
+
+**Debug**:
+```bash
+# Test database endpoint
+curl http://localhost:3000/test-db
+
+# Check which variables are configured
+```
+
+**Solutions**:
+1. Verify `DATABASE_URL` format: `postgresql://user:pass@host:port/db`
+2. Check individual `DB_*` variables if not using `DATABASE_URL`
+3. Ensure database is running (Docker: `docker-compose ps`)
+4. Test connection: `psql $DATABASE_URL`
+
+### Build-Time vs Runtime
+
+<Warning>
+  **Frontend variables** are injected at **build time**. Changes require rebuild.
+  
+  **Backend variables** are loaded at **runtime**. Changes apply on restart.
+</Warning>
+
+**Frontend (Vite)**:
+```bash
+# Change VITE_API_BASE_URL
+vim .env
+
+# MUST rebuild
+npm run build
+
+# Or restart dev server
+npm run dev
+```
+
+**Backend (Node.js)**:
+```bash
+# Change any variable
+vim .env
+
+# Just restart
+npm run dev
+# or
+kill -SIGTERM <pid> && npm start
+```
+
+## Reference Tables
+
+### Required Variables Summary
+
+| Variable | Service | Purpose | Default |
+|----------|---------|---------|--------|
+| `DATABASE_URL` or `DB_*` | Backend | Database connection | - |
+| `JWT_SECRET` | Backend | Token signing | `supersecret` ⚠️ |
+| `VITE_API_BASE_URL` | Frontend | API endpoint | - |
+| `NODE_ENV` | Backend | Environment mode | `development` |
+
+### Optional Features Matrix
+
+| Feature | Required Variables | Service |
+|---------|-------------------|----------|
+| Google OAuth | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Backend |
+| Flow Payments | `FLOW_API_KEY`, `FLOW_SECRET_KEY`, `FLOW_ENV` | Backend |
+| Supabase Storage | `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `SUPABASE_BUCKET` | Backend |
+| Render Keep-Alive | `RENDER_EXTERNAL_URL` | Backend |
+
+## Next Steps
+
+<CardGroup cols={3}>
+  <Card title="Docker Deployment" icon="docker" href="/deployment/docker">
+    Deploy with docker-compose
+  </Card>
+  <Card title="Render Deployment" icon="cloud" href="/deployment/render">
+    Deploy to Render platform
+  </Card>
+  <Card title="API Reference" icon="book" href="/api/auth/overview">
+    Backend API endpoints
+  </Card>
+</CardGroup>

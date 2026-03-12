@@ -1,0 +1,147 @@
+---
+title: 'List Products'
+api: 'GET /api/productos'
+description: 'Retrieve a list of all active products with category information'
+---
+
+## Endpoint
+
+```
+GET /api/productos
+```
+
+This endpoint returns all active products in the system. Results are ordered by creation date (newest first) and include joined category information. The response is cached for 5 minutes to optimize performance.
+
+## Authentication
+
+No authentication required. This is a public endpoint.
+
+## Query Parameters
+
+This endpoint currently returns all active products without filtering options.
+
+## Response
+
+<ResponseField name="products" type="array">
+  Array of product objects
+  
+  <ResponseField name="id" type="integer">
+    Unique product identifier
+  </ResponseField>
+  
+  <ResponseField name="titulo" type="string">
+    Product title/name
+  </ResponseField>
+  
+  <ResponseField name="slug" type="string">
+    URL-friendly product identifier generated from the title
+  </ResponseField>
+  
+  <ResponseField name="precio" type="number">
+    Product price
+  </ResponseField>
+  
+  <ResponseField name="descripcion" type="string" optional>
+    Product description
+  </ResponseField>
+  
+  <ResponseField name="imagen_principal" type="string">
+    URL to the main product image stored in Supabase Storage
+  </ResponseField>
+  
+  <ResponseField name="imagenes_adicionales" type="array" optional>
+    Array of URLs to additional product images stored in Supabase Storage
+  </ResponseField>
+  
+  <ResponseField name="categoria_id" type="integer" optional>
+    Category identifier
+  </ResponseField>
+  
+  <ResponseField name="categoria_nombre" type="string" optional>
+    Category name (joined from categorias table)
+  </ResponseField>
+  
+  <ResponseField name="stock" type="integer">
+    Available stock quantity
+  </ResponseField>
+  
+  <ResponseField name="activo" type="boolean">
+    Whether the product is active (always true for listed products)
+  </ResponseField>
+  
+  <ResponseField name="created_at" type="timestamp">
+    Product creation timestamp
+  </ResponseField>
+  
+  <ResponseField name="updated_at" type="timestamp">
+    Product last update timestamp
+  </ResponseField>
+</ResponseField>
+
+## Example Request
+
+```bash
+curl -X GET https://api.blackmichi.com/api/productos
+```
+
+## Example Response
+
+```json
+[
+  {
+    "id": 1,
+    "titulo": "Camiseta Básica",
+    "slug": "camiseta-basica",
+    "precio": 29.99,
+    "descripcion": "Camiseta de algodón 100% orgánico",
+    "imagen_principal": "https://supabase.co/storage/v1/object/public/productos/camiseta-basica-card.webp",
+    "imagenes_adicionales": [
+      "https://supabase.co/storage/v1/object/public/productos/camiseta-basica-2-card.webp",
+      "https://supabase.co/storage/v1/object/public/productos/camiseta-basica-3-card.webp"
+    ],
+    "categoria_id": 2,
+    "categoria_nombre": "Ropa",
+    "stock": 50,
+    "activo": true,
+    "created_at": "2026-03-10T10:30:00Z",
+    "updated_at": "2026-03-10T10:30:00Z"
+  },
+  {
+    "id": 2,
+    "titulo": "Pantalón Denim",
+    "slug": "pantalon-denim",
+    "precio": 59.99,
+    "descripcion": "Pantalón denim de corte recto",
+    "imagen_principal": "https://supabase.co/storage/v1/object/public/productos/pantalon-denim-card.webp",
+    "imagenes_adicionales": null,
+    "categoria_id": 2,
+    "categoria_nombre": "Ropa",
+    "stock": 25,
+    "activo": true,
+    "created_at": "2026-03-09T14:20:00Z",
+    "updated_at": "2026-03-09T14:20:00Z"
+  }
+]
+```
+
+## Error Responses
+
+<ResponseField name="error" type="string">
+  Error message description
+</ResponseField>
+
+### 500 Internal Server Error
+
+```json
+{
+  "error": "Error obteniendo productos"
+}
+```
+
+## Notes
+
+- Results are cached for 5 minutes to improve performance
+- Only products with `activo = true` are returned
+- Products are ordered by creation date (newest first)
+- Category information is joined from the `categorias` table
+- Images are stored in Supabase Storage and optimized as WebP format
